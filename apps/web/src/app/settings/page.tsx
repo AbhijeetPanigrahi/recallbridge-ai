@@ -1,0 +1,464 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Icon from '@/components/Icons';
+import { useTheme } from '@/components/ThemeProvider';
+import {
+  fetchHealth,
+  fetchSettings,
+  updateSettings,
+  fetchAuditEvents,
+  exportPrivacyData,
+  purgeAllMemories,
+  type Health,
+  type WorkspaceSettings,
+  type AuditEvent,
+} from '@/lib/api';
+
+export default function SettingsPage() {
+  const { theme, setTheme } = useTheme();
+  const [health, setHealth] = useState<Health | null>(null);
+  const [settings, setSettings] = useState<WorkspaceSettings | null>(null);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [clearing, setClearing] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  // Settings drafts
+  const [saveTranscripts, setSaveTranscripts] = useState(false);
+  const [threshold, setThreshold] = useState(0.55);
+  const [prefLang, setPrefLang] = useState('auto');
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [h, s, a] = await Promise.all([
+        fetchHealth(),
+        fetchSettings(),
+        fetchAuditEvents(20),
+      ]);
+      setHealth(h);
+      setSettings(s);
+      setAuditEvents(a);
+      setSaveTranscripts(s.save_full_transcript_by_default);
+      setThreshold(s.face_match_threshold);
+      setPrefLang(s.preferred_language || 'auto');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not fetch settings and health');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    setError('');
+    try {
+      const updated = await updateSettings({
+        save_full_transcript_by_default: saveTranscripts,
+        face_match_threshold: Number(threshold),
+        preferred_language: prefLang,
+      });
+      setSettings(updated);
+      setSuccessMsg('Settings updated successfully.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save settings');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleExportData = async () => {
+    setExporting(true);
+    setError('');
+    try {
+      const data = await exportPrivacyData();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `recallbridge-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setSuccessMsg('Privacy export downloaded successfully.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not export workspace data');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleDeleteAllMemories = async () => {
+    if (
+      !window.confirm(
+        'WARNING: This will permanently delete ALL approved and proposed memories in your workspace. Are you sure?'
+      )
+    ) {
+      return;
+    }
+    setClearing(true);
+    setError('');
+    try {
+      await purgeAllMemories();
+      setSuccessMsg('All memories have been permanently deleted from this workspace.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not clear memories');
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="page-toolbar">
+        <div>
+          <h2>Settings & Privacy</h2>
+          <p>Full control over your data boundaries, biometric templates, and external AI integrations.</p>
+        </div>
+      </div>
+
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError('')}>Dismiss</button>
+        </div>
+      )}
+
+      {successMsg && (
+        <div
+          style={{
+            background: 'var(--success-surface)',
+            border: '1px solid var(--success-border)',
+            color: 'var(--success)',
+            borderRadius: 'var(--radius-md)',
+            padding: '10px 16px',
+            marginBottom: 18,
+            fontSize: 12.5,
+            fontWeight: 500,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            boxShadow: 'var(--shadow-xs)',
+          }}
+        >
+          <span>✓ {successMsg}</span>
+          <button
+            type="button"
+            style={{ border: 'none', background: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+            onClick={() => setSuccessMsg('')}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="settings-grid">
+        {/* Left Column: Privacy controls and Settings Form */}
+        <div style={{ display: 'grid', gap: 20 }}>
+          {/* Appearance & Theme Segmented Card */}
+          <div className="settings-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div className="settings-icon">
+                  <Icon name={theme === 'dark' ? 'moon' : 'sun'} size={18} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15 }}>Appearance & Theme</h3>
+                  <p style={{ margin: '2px 0 0', fontSize: 12 }}>Choose your preferred color theme.</p>
+                </div>
+              </div>
+
+              {/* Sleek Segmented Switcher */}
+              <div
+                style={{
+                  display: 'flex',
+                  background: 'var(--surface-subtle)',
+                  padding: 4,
+                  borderRadius: 'var(--radius-full)',
+                  border: '1px solid var(--line)',
+                  gap: 4,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setTheme('light')}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 'var(--radius-full)',
+                    background: theme === 'light' ? 'var(--surface)' : 'transparent',
+                    color: theme === 'light' ? 'var(--primary)' : 'var(--text-muted)',
+                    fontWeight: theme === 'light' ? 700 : 500,
+                    fontSize: 12.5,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    boxShadow: theme === 'light' ? 'var(--shadow-xs)' : 'none',
+                    cursor: 'pointer',
+                    transition: 'all 0.16s ease',
+                  }}
+                >
+                  <Icon name="sun" size={14} />
+                  <span>Light</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTheme('dark')}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 'var(--radius-full)',
+                    background: theme === 'dark' ? 'var(--surface-elevated)' : 'transparent',
+                    color: theme === 'dark' ? 'var(--primary)' : 'var(--text-muted)',
+                    fontWeight: theme === 'dark' ? 700 : 500,
+                    fontSize: 12.5,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    boxShadow: theme === 'dark' ? 'var(--shadow-xs)' : 'none',
+                    cursor: 'pointer',
+                    transition: 'all 0.16s ease',
+                  }}
+                >
+                  <Icon name="moon" size={14} />
+                  <span>Dark</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <form className="settings-card" onSubmit={handleSaveSettings}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className="settings-icon">
+                <Icon name="settings" size={18} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 15 }}>Workspace Configuration</h3>
+                <p style={{ margin: '2px 0 0', fontSize: 12 }}>Transcription retention and facial recognition confidence thresholds.</p>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: 18, marginTop: 4 }}>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 12, cursor: 'pointer', fontSize: 13, color: 'var(--text-primary)', background: 'var(--surface-subtle)', padding: 14, borderRadius: 'var(--radius-md)', border: '1px solid var(--line)' }}>
+                <input
+                  type="checkbox"
+                  checked={saveTranscripts}
+                  onChange={(e) => setSaveTranscripts(e.target.checked)}
+                  style={{ marginTop: 2, width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }}
+                />
+                <div>
+                  <strong>Save full spoken transcripts by default</strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.5 }}>
+                    When enabled, spoken words captured during live sessions will be persisted. When disabled, raw speech is discarded after memories are extracted.
+                  </div>
+                </div>
+              </label>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+                    Face Recognition Match Threshold
+                  </span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary)', background: 'var(--primary-surface)', border: '1px solid var(--primary-border)', padding: '2px 8px', borderRadius: 'var(--radius-full)' }}>
+                    {threshold.toFixed(2)}
+                  </span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+                  Lower is stricter (fewer false positives); higher is more lenient (0.45 – 0.65 recommended).
+                </div>
+                <input
+                  id="threshold-slider"
+                  type="range"
+                  min="0.30"
+                  max="0.75"
+                  step="0.05"
+                  value={threshold}
+                  onChange={(e) => setThreshold(parseFloat(e.target.value))}
+                  style={{ width: '100%', accentColor: 'var(--primary)', cursor: 'pointer' }}
+                />
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
+                  <span>0.30 (Strict)</span>
+                  <span>0.55 (Recommended)</span>
+                  <span>0.75 (Lenient)</span>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="pref-lang-select" style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: 6 }}>
+                  Preferred Assistant Language
+                </label>
+                <select
+                  id="pref-lang-select"
+                  value={prefLang}
+                  onChange={(e) => setPrefLang(e.target.value)}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--line)', fontSize: 13, background: 'var(--surface)' }}
+                >
+                  <option value="auto">Auto-detect language</option>
+                  <option value="en">English</option>
+                  <option value="hi">Hindi (हिंदी)</option>
+                  <option value="kn">Kannada (ಕನ್ನಡ)</option>
+                  <option value="ta">Tamil (தமிழ்)</option>
+                  <option value="es">Spanish</option>
+                  <option value="fr">French</option>
+                </select>
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={savingSettings}
+                  style={{ minWidth: 160 }}
+                >
+                  {savingSettings ? 'Saving…' : 'Save Settings'}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Privacy & Data Management */}
+          <div className="settings-card">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className="settings-icon">
+                <Icon name="shield" size={18} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 15 }}>Your Privacy & Data Export</h3>
+                <p style={{ margin: '2px 0 0', fontSize: 12 }}>RecallBridge stores all memories and profiles privately in your workspace.</p>
+              </div>
+            </div>
+
+            <div className="setting-line">
+              <div>
+                <b>Export All Workspace Data</b>
+                <small>Download a full, transparent JSON export of your people, memories, and sessions.</small>
+              </div>
+              <button
+                type="button"
+                className="outline-button"
+                disabled={exporting}
+                onClick={handleExportData}
+              >
+                {exporting ? 'Exporting…' : 'Download JSON export'}
+              </button>
+            </div>
+
+            <div className="setting-line">
+              <div>
+                <b style={{ color: 'var(--danger)' }}>Purge all memories</b>
+                <small>Permanently purge all approved and proposed memory facts from this workspace.</small>
+              </div>
+              <button
+                type="button"
+                className="subtle-danger"
+                style={{ cursor: 'pointer', padding: '6px 12px', borderRadius: 'var(--radius-sm)', fontSize: 12.5 }}
+                disabled={clearing}
+                onClick={handleDeleteAllMemories}
+              >
+                {clearing ? 'Clearing…' : 'Purge all memories'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Service Diagnostics & Audit Log */}
+        <div style={{ display: 'grid', gap: 20 }}>
+          <div className="settings-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0, fontSize: 15 }}>Service Diagnostics</h3>
+              <button
+                type="button"
+                className="text-button"
+                style={{ fontSize: 12, padding: 0 }}
+                onClick={loadAll}
+              >
+                Refresh
+              </button>
+            </div>
+            <p style={{ margin: '0 0 10px', fontSize: 12 }}>Live operational status of your local environment and connected AI engines.</p>
+
+            <div style={{ display: 'grid', gap: 8 }}>
+              <div className="readiness-item" style={{ background: 'var(--surface-subtle)', padding: '10px 12px', borderRadius: 'var(--radius-sm)' }}>
+                <span className={`readiness-dot ${health?.status === 'ok' ? 'ok' : ''}`} />
+                <span>Backend API</span>
+                <b style={{ color: health?.status === 'ok' ? 'var(--success)' : 'var(--danger)' }}>
+                  {health?.status === 'ok' ? 'Healthy (Port 8000)' : 'Unavailable'}
+                </b>
+              </div>
+
+              <div className="readiness-item" style={{ background: 'var(--surface-subtle)', padding: '10px 12px', borderRadius: 'var(--radius-sm)' }}>
+                <span className="readiness-dot ok" />
+                <span>Storage engine</span>
+                <b>{health?.database === 'mongodb' ? 'MongoDB Atlas Cluster' : 'Local Workspace JSON'}</b>
+              </div>
+
+              <div className="readiness-item" style={{ background: 'var(--surface-subtle)', padding: '10px 12px', borderRadius: 'var(--radius-sm)' }}>
+                <span className={`readiness-dot ${health?.live_transcription === 'configured' ? 'ok' : ''}`} />
+                <span>Gemini Live Voice</span>
+                <b style={{ color: health?.live_transcription === 'configured' ? 'var(--success)' : 'var(--warning)' }}>
+                  {health?.live_transcription === 'configured' ? 'Configured & Active' : 'API Key Missing'}
+                </b>
+              </div>
+
+              <div className="readiness-item" style={{ background: 'var(--surface-subtle)', padding: '10px 12px', borderRadius: 'var(--radius-sm)' }}>
+                <span className="readiness-dot ok" />
+                <span>Face recognition model</span>
+                <b>SSD MobileNet v1 (Browser)</b>
+              </div>
+            </div>
+          </div>
+
+          {/* Recent Audit Log */}
+          <div className="settings-card">
+            <h3 style={{ margin: 0, fontSize: 15 }}>Security & Audit Log</h3>
+            <p style={{ margin: '0 0 10px', fontSize: 12 }}>Immutable record of state changes, memory reviews, and privacy actions.</p>
+
+            <div style={{ maxHeight: 260, overflow: 'auto', display: 'grid', gap: 6 }}>
+              {auditEvents.map((e) => (
+                <div
+                  key={e.id}
+                  style={{
+                    fontSize: 12,
+                    padding: '8px 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--surface-subtle)',
+                    border: '1px solid var(--line)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <strong style={{ color: 'var(--text-primary)', textTransform: 'capitalize' }}>
+                      {e.action.replace(/_/g, ' ')}
+                    </strong>{' '}
+                    <span style={{ color: 'var(--text-muted)' }}>({e.entity_type})</span>
+                  </div>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 11, fontFamily: 'monospace' }}>
+                    {new Date(e.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  </span>
+                </div>
+              ))}
+              {!auditEvents.length && (
+                <div className="quiet-empty" style={{ fontSize: 12, padding: 16 }}>
+                  No audit events recorded yet.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

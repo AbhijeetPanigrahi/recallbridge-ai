@@ -1,0 +1,19 @@
+{
+  "name": "recallbridge-ai",
+  "private": true,
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n \"api,web\" -c \"blue,green\" \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "cd apps/api && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000",
+    "dev:web": "npm --workspace apps/web run dev",
+    "build:web": "npm --workspace apps/web run build",
+    "lint:web": "npm --workspace apps/web run lint",
+    "typecheck:web": "npm --workspace apps/web exec tsc -- --noEmit",
+    "seed": "cd apps/api && .venv\\Scripts\\python.exe ../../scripts/seed_demo_data.py"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}

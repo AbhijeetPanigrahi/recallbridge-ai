@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+apps/web/node_modules/
+
+# Next.js build output
+.next/
+apps/web/.next/
+out/
+build/
+dist/
+
+# Python virtual environment & cache
+.venv/
+apps/api/.venv/
+__pycache__/
+*/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+coverage/
+
+# Local sensitive environment files (NEVER COMMIT SECRETS)
+.env
+.env.*
+*.env
+*.env.local
+apps/api/.env
+apps/web/.env.local
+
+# Allow example templates
+!.env.example
+!apps/api/.env.example
+!apps/web/.env.example
+
+# Local storage data & databases
+apps/api/data/local-workspace.json
+apps/api/data/*.json
+
+# OS generated files
+.DS_Store
+Thumbs.db
