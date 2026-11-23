@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, Depends, Header
@@ -1802,7 +1803,14 @@ async def privacy_delete_all_memories(body: PrivacyDeleteInput):
 @app.websocket("/ws/transcription")
 async def transcription_ws(websocket: WebSocket):
     await websocket.accept()
-    if websocket.headers.get("origin") != settings.web_origin:
+    origin = (websocket.headers.get("origin") or "").rstrip("/")
+    allowed = (
+        not origin
+        or origin in [o.rstrip("/") for o in cors_origins]
+        or origin == settings.web_origin.rstrip("/")
+        or bool(re.match(r"^https://.*\.vercel\.app$", origin))
+    )
+    if not allowed:
         await websocket.send_json({"type": "error", "code": "ORIGIN_NOT_ALLOWED", "message": "This browser origin is not allowed to start transcription."})
         await websocket.close(code=1008)
         return
