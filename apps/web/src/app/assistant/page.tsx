@@ -20,6 +20,7 @@ import {
 import { useFaceRecognition, type FaceMatchResult, type DetectedFace } from '@/lib/faceRecognition';
 import Icon from '@/components/Icons';
 import AudioWaveform from '@/components/AudioWaveform';
+import AuthGate from '@/components/AuthGate';
 
 type Caption = { id: string; text: string; received_at?: string };
 
@@ -721,7 +722,12 @@ export default function AssistantPage() {
   const running = ['connecting', 'listening', 'reconnecting', 'stopping'].includes(state);
 
   return (
-    <div className="assistant-layout">
+    <AuthGate
+      title="Live Assistant"
+      description="Start real-time facial recognition and streaming Gemini Live voice sessions in your private memory space."
+      icon="spark"
+    >
+      <div className="assistant-layout">
       <div className="assistant-main">
         <div className="page-toolbar">
           <div>
@@ -1647,5 +1653,6 @@ export default function AssistantPage() {
         </div>
       )}
     </div>
+    </AuthGate>
   );
 }

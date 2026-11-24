@@ -3,6 +3,8 @@
 import { use, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
+import AuthGate from '@/components/AuthGate';
+import { useAuth } from '@/components/AuthProvider';
 import {
   fetchSession,
   updateMemory,
@@ -23,6 +25,7 @@ export default function SessionDetailPage({
   const router = useRouter();
   const resolvedParams = use(params);
   const sessionId = resolvedParams.id;
+  const { user } = useAuth();
 
   const [session, setSession] = useState<Session | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
@@ -34,6 +37,10 @@ export default function SessionDetailPage({
   const [deleting, setDeleting] = useState(false);
 
   const loadData = useCallback(async () => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const [s, pList] = await Promise.all([
@@ -48,7 +55,7 @@ export default function SessionDetailPage({
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, user]);
 
   useEffect(() => {
     loadData();
@@ -92,22 +99,22 @@ export default function SessionDetailPage({
     }
   };
 
-  if (loading) {
-    return <div className="loading-line"><span /> Loading session details…</div>;
-  }
-
-  if (!session) {
-    return (
-      <div className="error-banner">
-        <span>Session not found.</span>
-        <Link href="/sessions">Back to sessions</Link>
-      </div>
-    );
-  }
-
   return (
-    <>
-      <div className="page-toolbar">
+    <AuthGate
+      title="Session Details"
+      description="View conversation transcripts, verified speaker attributions, and facts extracted from this recorded session."
+      icon="clock"
+    >
+      {loading ? (
+        <div className="loading-line"><span /> Loading session details…</div>
+      ) : !session ? (
+        <div className="error-banner">
+          <span>Session not found.</span>
+          <Link href="/sessions">Back to sessions</Link>
+        </div>
+      ) : (
+        <>
+          <div className="page-toolbar">
         <div>
           <Link href="/sessions" style={{ textDecoration: 'none', color: 'var(--primary)', fontSize: 13, fontWeight: 600 }}>
             ← Back to all sessions
@@ -589,6 +596,8 @@ export default function SessionDetailPage({
           </div>
         </section>
       </div>
-    </>
+      </>
+      )}
+    </AuthGate>
   );
 }

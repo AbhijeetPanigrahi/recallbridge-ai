@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 os.environ["DEMO_MODE"] = "true"
 
 from app.main import app
+from app.auth import create_access_token
 import app.main as main_mod
 from app import store
 from app.services.diarization_service import diarize_transcript, fallback_turn_diarizer
@@ -31,7 +32,8 @@ class MultiPersonAndDiarizationTests(unittest.TestCase):
             "workspace_settings": [],
         }
         self.test_data_file.write_text(json.dumps(blank, indent=2), encoding="utf-8")
-        self.client = TestClient(app)
+        token = create_access_token({"sub": "dev_user", "email": "demo@example.com", "workspace_id": "local-dev"})
+        self.client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
     def tearDown(self):
         store.DATA_FILE = self.orig_data_file

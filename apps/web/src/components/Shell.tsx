@@ -27,10 +27,14 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     fetchHealth()
       .then(setHealth)
       .catch(() => {});
-    fetchMemories('proposed')
-      .then((m) => setProposedCount(m.length))
-      .catch(() => {});
-  }, [pathname]);
+    if (user) {
+      fetchMemories('proposed')
+        .then((m) => setProposedCount(m.length))
+        .catch(() => setProposedCount(0));
+    } else {
+      setProposedCount(0);
+    }
+  }, [pathname, user]);
 
   const navItems: NavItem[] = [
     { label: 'Home', href: '/', icon: 'home' },
@@ -66,10 +70,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </Link>
 
         <div className="workspace-switch" role="region" aria-label="Current Workspace">
-          <div className="workspace-avatar">M</div>
+          <div className="workspace-avatar">{user ? (user.name ? user.name[0].toUpperCase() : 'M') : '?'}</div>
           <div className="workspace-copy">
-            <strong>My memory space</strong>
-            <small>Personal workspace</small>
+            <strong>{user ? `${user.name.split(' ')[0]}'s space` : 'Private workspace'}</strong>
+            <small>{user ? (user.role === 'caregiver' ? 'Caregiver access' : 'Personal memory space') : 'Signed out · Locked'}</small>
           </div>
           <span className="chevron" aria-hidden="true">⌄</span>
         </div>

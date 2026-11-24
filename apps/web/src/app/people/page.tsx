@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
 import PersonModal from '@/components/PersonModal';
+import AuthGate from '@/components/AuthGate';
+import { useAuth } from '@/components/AuthProvider';
 import {
   fetchPeople,
   fetchMemories,
@@ -23,6 +25,7 @@ const AVATAR_GRADIENTS = [
 ];
 
 export default function PeoplePage() {
+  const { user } = useAuth();
   const [people, setPeople] = useState<Person[]>([]);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -38,6 +41,12 @@ export default function PeoplePage() {
   const [confirmText, setConfirmText] = useState('');
 
   const loadData = useCallback(async () => {
+    if (!user) {
+      setPeople([]);
+      setMemories([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -49,7 +58,7 @@ export default function PeoplePage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     loadData();
@@ -149,7 +158,11 @@ export default function PeoplePage() {
   const isAllSelected = filteredPeople.length > 0 && selectedIds.size === filteredPeople.length;
 
   return (
-    <>
+    <AuthGate
+      title="People Directory"
+      description="Access and manage the trusted contacts, family members, and biometric face profiles enrolled in your private workspace."
+      icon="people"
+    >
       <div className="page-toolbar">
         <div>
           <h2>Your people</h2>
@@ -568,6 +581,6 @@ export default function PeoplePage() {
           </div>
         </div>
       )}
-    </>
+    </AuthGate>
   );
 }

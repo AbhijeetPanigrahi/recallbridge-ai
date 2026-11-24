@@ -7,11 +7,15 @@ from fastapi.testclient import TestClient
 os.environ["DEMO_MODE"] = "true"
 
 from app.main import app
+import app.main as main_mod
+from app.auth import create_access_token
 from app import store
 
 
 class DeletionAndBulkTests(unittest.TestCase):
     def setUp(self):
+        self.orig_gemini_key = main_mod.settings.gemini_api_key
+        main_mod.settings.gemini_api_key = "test-mock-key"
         self.data_dir = Path(__file__).resolve().parents[1] / "data"
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.orig_data_file = store.DATA_FILE
@@ -27,7 +31,11 @@ class DeletionAndBulkTests(unittest.TestCase):
             "workspace_settings": [],
         }
         self.test_data_file.write_text(json.dumps(blank, indent=2), encoding="utf-8")
-        self.client = TestClient(app)
+        token = create_access_token({"sub": "dev_user", "email": "demo@example.com", "workspace_id": "local-dev"})
+        self.client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+
+    def tearDown(self):
+        main_mod.settings.gemini_api_key = self.orig_gemini_key
 
     def tearDown(self):
         store.DATA_FILE = self.orig_data_file

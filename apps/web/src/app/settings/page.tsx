@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import Icon from '@/components/Icons';
 import { useTheme } from '@/components/ThemeProvider';
+import AuthGate from '@/components/AuthGate';
+import { useAuth } from '@/components/AuthProvider';
 import {
   fetchHealth,
   fetchSettings,
@@ -17,6 +19,7 @@ import {
 
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
+  const { user } = useAuth();
   const [health, setHealth] = useState<Health | null>(null);
   const [settings, setSettings] = useState<WorkspaceSettings | null>(null);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
@@ -33,6 +36,10 @@ export default function SettingsPage() {
   const [prefLang, setPrefLang] = useState('auto');
 
   const loadAll = useCallback(async () => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -52,7 +59,7 @@ export default function SettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     loadAll();
@@ -121,7 +128,11 @@ export default function SettingsPage() {
   };
 
   return (
-    <>
+    <AuthGate
+      title="Settings & Privacy"
+      description="Configure biometric sensitivity thresholds, customize appearance, and export or purge data in your private workspace."
+      icon="settings"
+    >
       <div className="page-toolbar">
         <div>
           <h2>Settings & Privacy</h2>
@@ -459,6 +470,6 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
-    </>
+    </AuthGate>
   );
 }

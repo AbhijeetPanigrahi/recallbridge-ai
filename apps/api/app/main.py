@@ -230,7 +230,7 @@ async def auth_demo(body: DemoLoginInput):
         name=body.name,
         avatar_url="",
         role=body.role if body.role in ("primary_user", "caregiver") else "primary_user",
-        workspace_id="local-dev" if "demo" in body.email else None
+        workspace_id="local-dev" if ("demo" in body.email or "local" in body.email or "owner" in body.email) else None
     )
 
     token = create_access_token({
@@ -440,7 +440,11 @@ async def execute_person_deletion(person_id: str) -> dict | None:
 
 
 @app.delete("/api/people/{person_id}")
-async def people_delete(person_id: str):
+async def people_delete(person_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
+    person = await store.get_doc("people", person_id)
+    if not person or person.get("workspace_id", "local-dev") != ws_id:
+        raise HTTPException(404, "Person not found")
     result = await execute_person_deletion(person_id)
     if not result:
         raise HTTPException(404, "Person not found")
@@ -448,14 +452,17 @@ async def people_delete(person_id: str):
 
 
 @app.post("/api/people/bulk-delete")
-async def people_bulk_delete(body: BulkDeletePeopleInput):
+async def people_bulk_delete(body: BulkDeletePeopleInput, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     target_ids = []
+    my_people = [p for p in await store.all_docs("people") if not p.get("deleted_at") and p.get("workspace_id", "local-dev") == ws_id]
     if body.delete_all:
         if not body.confirm:
             raise _error("CONFIRMATION_REQUIRED", "Set confirm=true to delete ALL people", 400)
-        target_ids = [p["id"] for p in await store.all_docs("people") if not p.get("deleted_at")]
+        target_ids = [p["id"] for p in my_people]
     else:
-        target_ids = list(set(body.person_ids))
+        valid_ids = {p["id"] for p in my_people}
+        target_ids = [pid for pid in set(body.person_ids) if pid in valid_ids]
 
     if not target_ids:
         return {
@@ -498,8 +505,9 @@ async def people_bulk_delete(body: BulkDeletePeopleInput):
 
 
 @app.post("/api/people/{person_id}/revoke-consent")
-async def revoke_consent(person_id: str):
-    person = next((p for p in await store.all_docs("people") if p.get("id") == person_id), None)
+async def revoke_consent(person_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
+    person = next((p for p in await store.all_docs("people") if p.get("id") == person_id and p.get("workspace_id", "local-dev") == ws_id), None)
     if not person:
         raise HTTPException(404, "Person not found")
     person["consent"] = {"status": "revoked", "granted_at": None, "purpose_version": "2026-10"}
@@ -543,9 +551,10 @@ async def memories_list(
 
 
 @app.get("/api/memories/{memory_id}")
-async def memory_detail(memory_id: str):
+async def memory_detail(memory_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     memory = await store.get_doc("memories", memory_id)
-    if not memory or memory.get("deleted_at"):
+    if not memory or memory.get("deleted_at") or memory.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Memory not found", 404)
     if memory.get("person_id"):
         person = await store.get_doc("people", memory["person_id"])
@@ -589,9 +598,10 @@ async def memories_create(body: MemoryInput, current_user: dict = Depends(get_cu
 
 
 @app.patch("/api/memories/{memory_id}")
-async def memory_review(memory_id: str, body: ReviewInput):
+async def memory_review(memory_id: str, body: ReviewInput, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     memory = await store.get_doc("memories", memory_id)
-    if not memory or memory.get("deleted_at"):
+    if not memory or memory.get("deleted_at") or memory.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Memory not found", 404)
     
     if body.status is not None:
@@ -660,12 +670,13 @@ async def memory_review(memory_id: str, body: ReviewInput):
 
 
 @app.post("/api/memories/check-conflict")
-async def check_conflict_endpoint(body: ConflictCheckInput):
+async def check_conflict_endpoint(body: ConflictCheckInput, current_user: dict = Depends(get_current_user)):
     """Analyze potential conflicts between a proposed memory and existing memories for a person."""
+    ws_id = current_user.get("workspace_id", "local-dev")
     proposed_memory = None
     if body.proposed_memory_id:
         proposed_memory = await store.get_doc("memories", body.proposed_memory_id)
-        if not proposed_memory or proposed_memory.get("deleted_at"):
+        if not proposed_memory or proposed_memory.get("deleted_at") or proposed_memory.get("workspace_id", "local-dev") != ws_id:
             raise _error("NOT_FOUND", "Proposed memory not found", 404)
     else:
         if not body.claim:
@@ -675,16 +686,17 @@ async def check_conflict_endpoint(body: ConflictCheckInput):
             "claim": body.claim,
             "category": body.category or "other",
             "person_id": body.person_id,
+            "workspace_id": ws_id,
         }
 
     target_person_id = body.person_id or proposed_memory.get("person_id")
     person_name = ""
     if target_person_id:
         person = await store.get_doc("people", target_person_id)
-        if person:
+        if person and person.get("workspace_id", "local-dev") == ws_id:
             person_name = person.get("display_name", "")
 
-    all_mems = await store.all_docs("memories")
+    all_mems = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
     result = await check_memory_conflicts(
         proposed_memory=proposed_memory,
         person_id=target_person_id,
@@ -708,10 +720,11 @@ async def check_conflict_endpoint(body: ConflictCheckInput):
 
 
 @app.post("/api/memories/{memory_id}/resolve-conflict")
-async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInput):
+async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInput, current_user: dict = Depends(get_current_user)):
     """Explicit user resolution for conflicting memories. Never overwrites automatically."""
+    ws_id = current_user.get("workspace_id", "local-dev")
     memory = await store.get_doc("memories", memory_id)
-    if not memory or memory.get("deleted_at"):
+    if not memory or memory.get("deleted_at") or memory.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Memory not found", 404)
 
     valid_actions = {"replace_existing", "keep_both", "reject_new", "defer_review"}
@@ -845,11 +858,15 @@ async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInpu
 
 
 @app.delete("/api/memories/{memory_id}")
-async def memory_delete(memory_id: str):
+async def memory_delete(memory_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
+    mem = await store.get_doc("memories", memory_id)
+    if not mem or mem.get("workspace_id", "local-dev") != ws_id:
+        raise HTTPException(404, "Memory not found")
     if not await store.delete_doc("memories", memory_id):
         raise HTTPException(404, "Memory not found")
-    # Clean up supersession references in other memories
-    all_mems = await store.all_docs("memories")
+    # Clean up supersession references in other memories in this workspace
+    all_mems = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
     for m in all_mems:
         modified = False
         if m.get("supersedes_memory_id") == memory_id:
@@ -864,18 +881,20 @@ async def memory_delete(memory_id: str):
 
 
 @app.post("/api/memories/bulk-delete")
-async def memories_bulk_delete(body: BulkDeleteMemoriesInput):
+async def memories_bulk_delete(body: BulkDeleteMemoriesInput, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     target_ids = []
     if body.delete_all:
         if not body.confirm:
             raise _error("CONFIRMATION_REQUIRED", "Set confirm=true to delete all matching memories", 400)
-        all_mems = await store.all_docs("memories")
+        all_mems = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
         if body.status:
             target_ids = [m["id"] for m in all_mems if m.get("status") == body.status and not m.get("deleted_at")]
         else:
             target_ids = [m["id"] for m in all_mems if not m.get("deleted_at")]
     else:
-        target_ids = list(set(body.memory_ids))
+        my_mem_ids = {m["id"] for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id}
+        target_ids = [mid for mid in set(body.memory_ids) if mid in my_mem_ids]
 
     if not target_ids:
         return {"success": True, "deleted_count": 0, "failed_ids": []}
@@ -1040,10 +1059,11 @@ async def memory_search(body: dict, current_user: dict = Depends(get_current_use
 
 
 @app.get("/api/sessions")
-async def sessions_list():
-    sessions = await store.all_docs("sessions")
-    all_people = {p["id"]: p.get("display_name", "Unknown") for p in await store.all_docs("people")}
-    all_memories = await store.all_docs("memories")
+async def sessions_list(current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
+    sessions = [s for s in await store.all_docs("sessions") if s.get("workspace_id", "local-dev") == ws_id]
+    all_people = {p["id"]: p.get("display_name", "Unknown") for p in await store.all_docs("people") if p.get("workspace_id", "local-dev") == ws_id}
+    all_memories = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
     all_segments = await store.all_docs("transcript_segments")
     
     memory_counts: dict[str, int] = {}
@@ -1072,23 +1092,25 @@ async def sessions_list():
 
 
 @app.post("/api/sessions")
-async def sessions_create(body: SessionInput):
+async def sessions_create(body: SessionInput, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     if not body.recording_consent:
         raise HTTPException(400, detail={"code": "CONSENT_REQUIRED", "message": "Recording and transcription consent is required before a session."})
     if body.transcript_saved:
         raise HTTPException(501, detail={"code": "TRANSCRIPT_STORAGE_UNAVAILABLE", "message": "Transcript persistence is not implemented. No transcript was saved."})
-    valid_people = {p.get("id") for p in await store.all_docs("people") if p.get("consent", {}).get("status") == "granted"}
+    valid_people = {p.get("id") for p in await store.all_docs("people") if p.get("consent", {}).get("status") == "granted" and p.get("workspace_id", "local-dev") == ws_id}
     if any(pid not in valid_people for pid in body.participant_person_ids):
         raise HTTPException(422, "Every participant must have current consent")
     now = store.utc_now()
-    session = {"id": str(uuid4()), **body.model_dump(), "status": "active", "started_at": now, "ended_at": None, "summary_status": "not_requested", "audio_saved": False, "workspace_id": "local-dev"}
+    session = {"id": str(uuid4()), **body.model_dump(), "status": "active", "started_at": now, "ended_at": None, "summary_status": "not_requested", "audio_saved": False, "workspace_id": ws_id}
     return await store.save_doc("sessions", session)
 
 
 @app.post("/api/sessions/{session_id}/stop")
-async def sessions_stop(session_id: str):
+async def sessions_stop(session_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     rows = await store.all_docs("sessions")
-    session = next((s for s in rows if s.get("id") == session_id), None)
+    session = next((s for s in rows if s.get("id") == session_id and s.get("workspace_id", "local-dev") == ws_id), None)
     if not session:
         raise HTTPException(404, "Session not found")
     session["status"] = "stopped"
@@ -1101,9 +1123,10 @@ async def sessions_stop(session_id: str):
 # ---------------------------------------------------------------------------
 
 @app.get("/api/people/{person_id}")
-async def people_detail(person_id: str):
+async def people_detail(person_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     person = await store.get_doc("people", person_id)
-    if not person or person.get("deleted_at"):
+    if not person or person.get("deleted_at") or person.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Person not found", 404)
     # Exclude face descriptors (biometric-sensitive)
     safe = {k: v for k, v in person.items() if k != "face_templates"}
@@ -1112,9 +1135,10 @@ async def people_detail(person_id: str):
 
 
 @app.patch("/api/people/{person_id}")
-async def people_update(person_id: str, body: PersonUpdateInput):
+async def people_update(person_id: str, body: PersonUpdateInput, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     person = await store.get_doc("people", person_id)
-    if not person or person.get("deleted_at"):
+    if not person or person.get("deleted_at") or person.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Person not found", 404)
     updates = body.model_dump(exclude_none=True)
     if not updates:
@@ -1129,9 +1153,10 @@ async def people_update(person_id: str, body: PersonUpdateInput):
 # ---------------------------------------------------------------------------
 
 @app.post("/api/people/{person_id}/face-templates")
-async def face_templates_save(person_id: str, body: FaceTemplateInput):
+async def face_templates_save(person_id: str, body: FaceTemplateInput, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     person = await store.get_doc("people", person_id)
-    if not person or person.get("deleted_at"):
+    if not person or person.get("deleted_at") or person.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Person not found", 404)
     if person.get("consent", {}).get("status") != "granted":
         raise _error("CONSENT_REQUIRED", "Face templates require active consent", 403)
@@ -1147,9 +1172,10 @@ async def face_templates_save(person_id: str, body: FaceTemplateInput):
 
 
 @app.delete("/api/people/{person_id}/face-templates")
-async def face_templates_delete(person_id: str):
+async def face_templates_delete(person_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     person = await store.get_doc("people", person_id)
-    if not person or person.get("deleted_at"):
+    if not person or person.get("deleted_at") or person.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Person not found", 404)
     person["face_templates"] = []
     person["updated_at"] = store.utc_now()
@@ -1158,12 +1184,13 @@ async def face_templates_delete(person_id: str):
 
 
 @app.get("/api/people/{person_id}/context")
-async def people_context(person_id: str):
+async def people_context(person_id: str, current_user: dict = Depends(get_current_user)):
     """Return approved, non-deleted memories and recent sessions for a person."""
+    ws_id = current_user.get("workspace_id", "local-dev")
     person = await store.get_doc("people", person_id)
-    if not person or person.get("deleted_at"):
+    if not person or person.get("deleted_at") or person.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Person not found", 404)
-    all_memories = await store.all_docs("memories")
+    all_memories = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
     facts = [
         {
             "id": m["id"],
@@ -1201,8 +1228,8 @@ async def people_context(person_id: str):
     ]
     superseded_facts.sort(key=lambda f: f.get("created_at", ""), reverse=True)
     
-    # Recent sessions involving this person
-    all_sessions = await store.all_docs("sessions")
+    # Recent sessions involving this person in this workspace
+    all_sessions = [s for s in await store.all_docs("sessions") if s.get("workspace_id", "local-dev") == ws_id]
     person_sessions = [
         {
             "id": s["id"],
@@ -1226,12 +1253,13 @@ async def people_context(person_id: str):
 
 
 @app.get("/api/face-templates")
-async def face_templates_list():
-    """Return descriptors for all consented, active profiles."""
+async def face_templates_list(current_user: dict = Depends(get_current_user)):
+    """Return descriptors for all consented, active profiles in this workspace."""
+    ws_id = current_user.get("workspace_id", "local-dev")
     people = await store.all_docs("people")
     templates = []
     for p in people:
-        if p.get("deleted_at"):
+        if p.get("deleted_at") or p.get("workspace_id", "local-dev") != ws_id:
             continue
         if p.get("consent", {}).get("status") != "granted":
             continue
@@ -1251,24 +1279,25 @@ async def face_templates_list():
 # ---------------------------------------------------------------------------
 
 @app.get("/api/sessions/{session_id}")
-async def sessions_detail(session_id: str):
+async def sessions_detail(session_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     session = await store.get_doc("sessions", session_id)
-    if not session:
+    if not session or session.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Session not found", 404)
         
     all_segments = await store.all_docs("transcript_segments")
     segments = [s for s in all_segments if s.get("session_id") == session_id]
     segments.sort(key=lambda s: (s.get("index", 0), s.get("start_ms", 0)))
     
-    all_memories = await store.all_docs("memories")
-    people = {p["id"]: p.get("display_name", "Unknown") for p in await store.all_docs("people")}
+    all_memories = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
+    people = {p["id"]: p.get("display_name", "Unknown") for p in await store.all_docs("people") if p.get("workspace_id", "local-dev") == ws_id}
     linked_memories = [
         {**m, "person_name": people.get(m.get("person_id"))}
         for m in all_memories
         if m.get("session_id") == session_id and not m.get("deleted_at")
     ]
     
-    all_people = await store.all_docs("people")
+    all_people = [p for p in await store.all_docs("people") if p.get("workspace_id", "local-dev") == ws_id]
     participants = [
         {"id": p["id"], "display_name": p.get("display_name"), "relationship": p.get("relationship")}
         for p in all_people
@@ -1285,11 +1314,12 @@ async def sessions_detail(session_id: str):
 
 
 @app.post("/api/sessions/{session_id}/finalize")
-async def sessions_finalize(session_id: str, body: FinalizeInput):
+async def sessions_finalize(session_id: str, body: FinalizeInput, current_user: dict = Depends(get_current_user)):
     """Generate summary + proposed memories from transcript via Gemini with speaker diarization."""
     import re
+    ws_id = current_user.get("workspace_id", "local-dev")
     session = await store.get_doc("sessions", session_id)
-    if not session:
+    if not session or session.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Session not found", 404)
     if session.get("summary_status") == "completed":
         raise _error("ALREADY_FINALIZED", "Session has already been finalized", 409)
@@ -1300,7 +1330,7 @@ async def sessions_finalize(session_id: str, body: FinalizeInput):
     # Determine transcript persistence opt-in
     # Priority: explicit request parameter -> workspace setting -> default False
     ws_docs = await store.all_docs("workspace_settings")
-    ws_settings = next((d for d in ws_docs if d.get("workspace_id") == "local-dev"), {})
+    ws_settings = next((d for d in ws_docs if d.get("workspace_id", "local-dev") == ws_id), {})
     default_save_pref = ws_settings.get("save_full_transcript_by_default", False)
     should_save_transcript = body.save_transcript if body.save_transcript is not None else default_save_pref
 
@@ -1315,14 +1345,14 @@ async def sessions_finalize(session_id: str, body: FinalizeInput):
     people_map: dict[str, str] = {}
     for pid in body.participant_person_ids:
         person = await store.get_doc("people", pid)
-        if person and not person.get("deleted_at"):
+        if person and not person.get("deleted_at") and person.get("workspace_id", "local-dev") == ws_id:
             people_map[pid] = person.get("display_name", "Unknown")
     
     # Also resolve people in speaker_mappings
     for spk, mapped_pid in body.speaker_mappings.items():
         if mapped_pid and mapped_pid not in people_map:
             person = await store.get_doc("people", mapped_pid)
-            if person and not person.get("deleted_at"):
+            if person and not person.get("deleted_at") and person.get("workspace_id", "local-dev") == ws_id:
                 people_map[mapped_pid] = person.get("display_name", "Unknown")
 
     participant_names = list(people_map.values()) or ["Unknown"]
@@ -1348,7 +1378,7 @@ async def sessions_finalize(session_id: str, body: FinalizeInput):
             seg_doc = {
                 "id": str(uuid4()),
                 "session_id": session_id,
-                "workspace_id": "local-dev",
+                "workspace_id": ws_id,
                 "index": idx,
                 "text": seg.get("text", ""),
                 "speaker_id": seg.get("speaker_id", "Speaker 1"),
@@ -1386,7 +1416,7 @@ async def sessions_finalize(session_id: str, body: FinalizeInput):
     # SEC-02 & Phase 2.3: Memory attribution using verified speaker mappings.
     # If speaker is mapped to a person, candidate memory is attributed to that person.
     # If speaker is unmapped (or mapped to None), person_id = None (unassigned note).
-    all_existing_mems = await store.all_docs("memories")
+    all_existing_mems = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
     from .services.memory_conflict_service import check_memory_conflicts
 
     proposed_memories = []
@@ -1407,6 +1437,9 @@ async def sessions_finalize(session_id: str, body: FinalizeInput):
 
         target_person_id = body.speaker_mappings.get(cand_spk) if body.speaker_mappings else None
         target_person = await store.get_doc("people", target_person_id) if target_person_id else None
+        if target_person and target_person.get("workspace_id", "local-dev") != ws_id:
+            target_person = None
+            target_person_id = None
 
         claim_text = candidate.get("claim", "")
         if target_person and claim_text.startswith("Unknown "):
@@ -1414,7 +1447,7 @@ async def sessions_finalize(session_id: str, body: FinalizeInput):
 
         memory_doc = {
             "id": str(uuid4()),
-            "workspace_id": "local-dev",
+            "workspace_id": ws_id,
             "session_id": session_id,
             "claim": claim_text,
             "category": candidate.get("category", "other"),
@@ -1497,13 +1530,14 @@ async def sessions_finalize(session_id: str, body: FinalizeInput):
 
 
 @app.patch("/api/sessions/{session_id}/speaker-mappings")
-async def sessions_update_speaker_mappings(session_id: str, body: SpeakerMappingInput):
+async def sessions_update_speaker_mappings(session_id: str, body: SpeakerMappingInput, current_user: dict = Depends(get_current_user)):
     """Update speaker-to-person mappings for a session and re-attribute its candidate memories."""
+    ws_id = current_user.get("workspace_id", "local-dev")
     session = await store.get_doc("sessions", session_id)
-    if not session:
+    if not session or session.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Session not found", 404)
 
-    all_people = await store.all_docs("people")
+    all_people = [p for p in await store.all_docs("people") if p.get("workspace_id", "local-dev") == ws_id]
     people_dict = {p["id"]: p for p in all_people if not p.get("deleted_at")}
 
     # Validate mapped person IDs
@@ -1533,7 +1567,7 @@ async def sessions_update_speaker_mappings(session_id: str, body: SpeakerMapping
             await store.save_doc("transcript_segments", seg)
 
     # Update candidate memories
-    all_mems = await store.all_docs("memories")
+    all_mems = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
     from .services.memory_conflict_service import check_memory_conflicts
 
     updated_memories = []
@@ -1579,6 +1613,7 @@ async def sessions_update_speaker_mappings(session_id: str, body: SpeakerMapping
         "action": "speaker_mappings_updated",
         "entity_type": "session",
         "entity_id": session_id,
+        "workspace_id": ws_id,
         "timestamp": store.utc_now(),
         "metadata": {
             "mapped_speakers_count": len([v for v in body.speaker_mappings.values() if v]),
@@ -1595,9 +1630,10 @@ async def sessions_update_speaker_mappings(session_id: str, body: SpeakerMapping
 
 
 @app.delete("/api/sessions/{session_id}")
-async def sessions_delete(session_id: str):
+async def sessions_delete(session_id: str, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     session = await store.get_doc("sessions", session_id)
-    if not session:
+    if not session or session.get("workspace_id", "local-dev") != ws_id:
         raise _error("NOT_FOUND", "Session not found", 404)
     await store.delete_doc("sessions", session_id)
     # Delete associated transcript segments
@@ -1606,7 +1642,7 @@ async def sessions_delete(session_id: str):
         if seg.get("session_id") == session_id:
             await store.delete_doc("transcript_segments", seg["id"])
     # Delete associated memories
-    memories = await store.all_docs("memories")
+    memories = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
     for m in memories:
         if m.get("session_id") == session_id:
             await store.delete_doc("memories", m["id"])
@@ -1614,14 +1650,17 @@ async def sessions_delete(session_id: str):
 
 
 @app.post("/api/sessions/bulk-delete")
-async def sessions_bulk_delete(body: BulkDeleteSessionsInput):
+async def sessions_bulk_delete(body: BulkDeleteSessionsInput, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     target_ids = []
+    my_sessions = [s for s in await store.all_docs("sessions") if s.get("workspace_id", "local-dev") == ws_id]
     if body.delete_all:
         if not body.confirm:
             raise _error("CONFIRMATION_REQUIRED", "Set confirm=true to delete ALL sessions", 400)
-        target_ids = [s["id"] for s in await store.all_docs("sessions")]
+        target_ids = [s["id"] for s in my_sessions]
     else:
-        target_ids = list(set(body.session_ids))
+        valid_ids = {s["id"] for s in my_sessions}
+        target_ids = [sid for sid in set(body.session_ids) if sid in valid_ids]
 
     if not target_ids:
         return {
@@ -1704,9 +1743,10 @@ async def search_status():
 # ---------------------------------------------------------------------------
 
 @app.get("/api/settings")
-async def settings_get():
+async def settings_get(current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     docs = await store.all_docs("workspace_settings")
-    ws_settings = next((d for d in docs if d.get("workspace_id") == "local-dev"), {})
+    ws_settings = next((d for d in docs if d.get("workspace_id", "local-dev") == ws_id), {})
     return {
         "face_match_threshold": ws_settings.get("face_match_threshold", settings.face_match_threshold),
         "face_ambiguity_margin": ws_settings.get("face_ambiguity_margin", settings.face_ambiguity_margin),
@@ -1722,18 +1762,19 @@ async def settings_get():
 
 
 @app.patch("/api/settings")
-async def settings_update(body: SettingsInput):
+async def settings_update(body: SettingsInput, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
     updates = body.model_dump(exclude_none=True)
     if not updates:
         raise _error("NO_FIELDS", "At least one setting must be provided", 422)
     docs = await store.all_docs("workspace_settings")
-    ws_settings = next((d for d in docs if d.get("workspace_id") == "local-dev"), None)
+    ws_settings = next((d for d in docs if d.get("workspace_id", "local-dev") == ws_id), None)
     if not ws_settings:
-        ws_settings = {"id": str(uuid4()), "workspace_id": "local-dev"}
+        ws_settings = {"id": str(uuid4()), "workspace_id": ws_id}
     ws_settings.update(updates)
     ws_settings["updated_at"] = store.utc_now()
     await store.save_doc("workspace_settings", ws_settings)
-    return await settings_get()
+    return await settings_get(current_user=current_user)
 
 
 # ---------------------------------------------------------------------------
@@ -1741,22 +1782,24 @@ async def settings_update(body: SettingsInput):
 # ---------------------------------------------------------------------------
 
 @app.get("/api/privacy/export")
-async def privacy_export():
+async def privacy_export(current_user: dict = Depends(get_current_user)):
     """Export complete non-biometric workspace data for user privacy."""
+    ws_id = current_user.get("workspace_id", "local-dev")
     people = [
         {k: v for k, v in p.items() if k != "face_templates"}
         for p in await store.all_docs("people")
-        if not p.get("deleted_at")
+        if not p.get("deleted_at") and p.get("workspace_id", "local-dev") == ws_id
     ]
-    memories = [m for m in await store.all_docs("memories") if not m.get("deleted_at")]
-    sessions = await store.all_docs("sessions")
-    segments = await store.all_docs("transcript_segments")
-    audit_events = await store.all_docs("audit_events")
-    settings_docs = await store.all_docs("workspace_settings")
+    memories = [m for m in await store.all_docs("memories") if not m.get("deleted_at") and m.get("workspace_id", "local-dev") == ws_id]
+    sessions = [s for s in await store.all_docs("sessions") if s.get("workspace_id", "local-dev") == ws_id]
+    session_ids = {s["id"] for s in sessions}
+    segments = [seg for seg in await store.all_docs("transcript_segments") if seg.get("session_id") in session_ids]
+    audit_events = [a for a in await store.all_docs("audit_events") if a.get("workspace_id", "local-dev") == ws_id]
+    settings_docs = [s for s in await store.all_docs("workspace_settings") if s.get("workspace_id", "local-dev") == ws_id]
     
     return {
         "exported_at": store.utc_now(),
-        "workspace_id": "local-dev",
+        "workspace_id": ws_id,
         "counts": {
             "people": len(people),
             "memories": len(memories),
@@ -1774,16 +1817,34 @@ async def privacy_export():
 
 
 @app.get("/api/audit-events")
-async def audit_events_list(limit: int = 50):
-    events = await store.all_docs("audit_events")
+async def audit_events_list(limit: int = 50, current_user: dict = Depends(get_current_user)):
+    ws_id = current_user.get("workspace_id", "local-dev")
+    events = [e for e in await store.all_docs("audit_events") if e.get("workspace_id", "local-dev") == ws_id]
     events.sort(key=lambda e: e.get("timestamp", ""), reverse=True)
     return events[:limit]
 
 
 @app.delete("/api/privacy/memories")
-async def privacy_delete_all_memories(body: PrivacyDeleteInput):
+async def privacy_delete_all_memories(body: PrivacyDeleteInput, current_user: dict = Depends(get_current_user)):
     if not body.confirm:
         raise _error("CONFIRMATION_REQUIRED", "Set confirm=true to delete ALL memories in this workspace", 400)
+    ws_id = current_user.get("workspace_id", "local-dev")
+    all_memories = await store.all_docs("memories")
+    count = 0
+    for m in all_memories:
+        if m.get("workspace_id", "local-dev") == ws_id:
+            await store.delete_doc("memories", m["id"])
+            count += 1
+    await store.save_doc("audit_events", {
+        "id": str(uuid4()),
+        "action": "purged_all",
+        "entity_type": "memories",
+        "entity_id": "all",
+        "workspace_id": ws_id,
+        "timestamp": store.utc_now(),
+        "metadata": {"deleted_count": count}
+    })
+    return {"deleted": True, "count": count}
     all_memories = await store.all_docs("memories")
     count = 0
     for m in all_memories:

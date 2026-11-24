@@ -1,12 +1,14 @@
 import unittest
 from fastapi.testclient import TestClient
 from app.main import app
+from app.auth import create_access_token
 import app.store as store
 
 class ApiEndpointTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(app)
+        token = create_access_token({"sub": "dev_user", "email": "demo@example.com", "workspace_id": "local-dev"})
+        cls.client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
     def test_health(self):
         resp = self.client.get("/api/health")

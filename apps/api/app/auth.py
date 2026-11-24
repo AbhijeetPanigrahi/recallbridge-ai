@@ -95,28 +95,31 @@ async def get_current_user(
 ) -> dict[str, Any]:
     """
     FastAPI dependency to extract and validate the authenticated user from the Authorization header.
-    Falls back gracefully to the default demo user if Authorization is not provided (allowing local dev/testing).
+    Strictly enforces authentication to prevent data leaks across sessions or unauthenticated users.
     """
-    default_dev_user = {
-        "id": "dev_owner_1",
-        "email": "owner@recallbridge.local",
-        "name": "Local Owner",
-        "avatar_url": "",
-        "role": "primary_user",
-        "workspace_id": "local-dev"
-    }
-
     if not authorization:
-        return default_dev_user
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Please sign in to access your memory space.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     parts = authorization.split()
     if len(parts) != 2 or parts[0].lower() != "bearer":
-        return default_dev_user
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication header format. Expected 'Bearer <token>'.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     token = parts[1]
     payload = decode_access_token(token)
     if not payload:
-        return default_dev_user
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication token has expired or is invalid. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     # Fetch fresh user doc from DB
     user_id = payload.get("sub")
@@ -126,9 +129,9 @@ async def get_current_user(
             return doc
 
     return {
-        "id": payload.get("sub", default_dev_user["id"]),
-        "email": payload.get("email", default_dev_user["email"]),
-        "name": payload.get("name", default_dev_user["name"]),
+        "id": payload.get("sub", "unknown_user"),
+        "email": payload.get("email", ""),
+        "name": payload.get("name", "User"),
         "avatar_url": payload.get("avatar_url", ""),
         "role": payload.get("role", "primary_user"),
         "workspace_id": payload.get("workspace_id", "local-dev")

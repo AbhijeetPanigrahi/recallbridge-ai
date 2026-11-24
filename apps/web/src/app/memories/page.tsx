@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
 import MemoryCard from '@/components/MemoryCard';
+import AuthGate from '@/components/AuthGate';
+import { useAuth } from '@/components/AuthProvider';
 import {
   fetchMemories,
   fetchPeople,
@@ -26,6 +28,7 @@ import {
 type Tab = 'summaries' | 'review' | 'approved' | 'rejected';
 
 export default function MemoriesPage() {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<Tab>('summaries');
   const [memories, setMemories] = useState<Memory[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
@@ -78,6 +81,13 @@ export default function MemoriesPage() {
   const [confirmText, setConfirmText] = useState('');
 
   const loadData = useCallback(async () => {
+    if (!user) {
+      setMemories([]);
+      setPeople([]);
+      setSessions([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -94,7 +104,7 @@ export default function MemoriesPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   const runConflictCheck = useCallback(async (memoryId: string, pId?: string | null, claimVal?: string, catVal?: string) => {
     if (!pId) {
@@ -367,7 +377,11 @@ export default function MemoriesPage() {
   });
 
   return (
-    <>
+    <AuthGate
+      title="Memory Shelf & Summaries"
+      description="Review candidate memories, resolve semantic conflicts, and browse verified facts preserved in your private workspace."
+      icon="memory"
+    >
       <div className="page-toolbar">
         <div>
           <h2>Your Memory Shelf & Summaries</h2>
@@ -1806,6 +1820,6 @@ export default function MemoriesPage() {
           </div>
         </div>
       )}
-    </>
+    </AuthGate>
   );
 }

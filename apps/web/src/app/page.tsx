@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Icon from '@/components/Icons';
 import MemoryCard from '@/components/MemoryCard';
 import Readiness from '@/components/Readiness';
+import { useAuth } from '@/components/AuthProvider';
 import {
   fetchPeople,
   fetchMemories,
@@ -45,6 +46,7 @@ function useCountUp(target: number, duration = 650) {
 }
 
 export default function Home() {
+  const { user, setShowLoginModal, loginDemoUser } = useAuth();
   const [people, setPeople] = useState<Person[]>([]);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -56,22 +58,28 @@ export default function Home() {
     setLoading(true);
     setError('');
     try {
-      const [p, m, s, h] = await Promise.all([
-        fetchPeople(),
-        fetchMemories(),
-        fetchSessions(),
-        fetchHealth(),
-      ]);
-      setPeople(p);
-      setMemories(m);
-      setSessions(s);
+      const h = await fetchHealth().catch(() => null);
       setHealth(h);
+      if (user) {
+        const [p, m, s] = await Promise.all([
+          fetchPeople().catch(() => []),
+          fetchMemories().catch(() => []),
+          fetchSessions().catch(() => []),
+        ]);
+        setPeople(p);
+        setMemories(m);
+        setSessions(s);
+      } else {
+        setPeople([]);
+        setMemories([]);
+        setSessions([]);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not connect to RecallBridge API.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     refresh();
@@ -111,6 +119,73 @@ export default function Home() {
         <div className="loading-line">
           <span /> Connecting to your private workspace…
         </div>
+      )}
+
+      {!user && (
+        <section
+          role="region"
+          aria-label="Sign in to your memory space"
+          style={{
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-xl)',
+            padding: '28px 26px',
+            marginBottom: 24,
+            boxShadow: 'var(--shadow-xs)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16,
+            animation: 'fadeInSlideUp 0.3s ease',
+          }}
+        >
+          <div style={{ maxWidth: 680 }}>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11,
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: 0.5,
+                color: 'var(--primary)',
+                background: 'var(--primary-surface)',
+                border: '1px solid var(--primary-border)',
+                padding: '2px 8px',
+                borderRadius: 'var(--radius-full)',
+                marginBottom: 8,
+              }}
+            >
+              <Icon name="shield" size={13} />
+              Cryptographically Isolated Memory Space
+            </div>
+            <h2 style={{ fontSize: 21, fontWeight: 700, margin: '4px 0 8px', color: 'var(--text-primary)' }}>
+              Sign in to unlock your personal workspace.
+            </h2>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, lineHeight: 1.5, margin: 0 }}>
+              RecallBridge strictly isolates all enrolled contacts, verified memories, and biometric templates. 
+              Sign in with your Google account or explore immediately using our instant evaluation test passkey.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => setShowLoginModal(true)}
+              style={{ minHeight: 40, padding: '0 18px', fontSize: 13.5 }}
+            >
+              <Icon name="spark" size={15} /> Sign In to Workspace
+            </button>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => loginDemoUser('primary_user', 'Primary Owner', 'owner@recallbridge.local')}
+              style={{ minHeight: 40, padding: '0 16px', fontSize: 13 }}
+            >
+              Explore with Instant Test Passkey →
+            </button>
+          </div>
+        </section>
       )}
 
       {/* Review Alert Banner */}

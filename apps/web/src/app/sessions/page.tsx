@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
+import AuthGate from '@/components/AuthGate';
+import { useAuth } from '@/components/AuthProvider';
 import { fetchSessions, deleteSession, bulkDeleteSessions, type Session } from '@/lib/api';
 
 export default function SessionsPage() {
+  const { user } = useAuth();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -19,6 +22,11 @@ export default function SessionsPage() {
   const [confirmText, setConfirmText] = useState('');
 
   const loadSessions = useCallback(async () => {
+    if (!user) {
+      setSessions([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -29,7 +37,7 @@ export default function SessionsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     loadSessions();
@@ -105,7 +113,11 @@ export default function SessionsPage() {
   const isAllSelected = displayedSessions.length > 0 && selectedSessionIds.size === displayedSessions.length;
 
   return (
-    <>
+    <AuthGate
+      title="Conversation Sessions"
+      description="Browse, review, and manage verified past conversations, transcripts, and speaker mappings in your private space."
+      icon="clock"
+    >
       <div className="page-toolbar">
         <div>
           <h2>Conversation Sessions</h2>
@@ -470,6 +482,6 @@ export default function SessionsPage() {
           </div>
         </div>
       )}
-    </>
+    </AuthGate>
   );
 }

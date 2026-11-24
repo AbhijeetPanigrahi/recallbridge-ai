@@ -3,12 +3,14 @@ from unittest.mock import patch, AsyncMock
 from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.main import app
+from app.auth import create_access_token
 import app.main as main_mod
 
 class PrivacyAndAttributionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(app)
+        token = create_access_token({"sub": "dev_user", "email": "demo@example.com", "workspace_id": "local-dev"})
+        cls.client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
     def test_finalize_transcript_opt_in_false(self):
         """When save_transcript=False, segments are NOT stored in database."""

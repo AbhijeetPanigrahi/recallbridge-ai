@@ -4,6 +4,8 @@ import { use, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
 import MemoryCard from '@/components/MemoryCard';
+import AuthGate from '@/components/AuthGate';
+import { useAuth } from '@/components/AuthProvider';
 import {
   fetchPerson,
   updatePerson,
@@ -23,6 +25,7 @@ export default function PersonDetailPage({
 }) {
   const resolvedParams = use(params);
   const personId = resolvedParams.id;
+  const { user } = useAuth();
 
   const [person, setPerson] = useState<Person | null>(null);
   const [memories, setMemories] = useState<Memory[]>([]);
@@ -51,6 +54,10 @@ export default function PersonDetailPage({
   const { modelsLoaded, extractFaceDescriptor } = useFaceRecognition();
 
   const loadData = useCallback(async () => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const p = await fetchPerson(personId);
@@ -69,7 +76,7 @@ export default function PersonDetailPage({
     } finally {
       setLoading(false);
     }
-  }, [personId]);
+  }, [personId, user]);
 
   useEffect(() => {
     loadData();
@@ -194,24 +201,24 @@ export default function PersonDetailPage({
     }
   };
 
-  if (loading) {
-    return <div className="loading-line"><span /> Loading profile…</div>;
-  }
-
-  if (!person) {
-    return (
-      <div className="error-banner">
-        <span>Person not found.</span>
-        <Link href="/people">Back to people</Link>
-      </div>
-    );
-  }
-
-  const hasTemplates = Boolean(person.face_templates?.length || person.has_face_templates);
+  const hasTemplates = Boolean(person?.face_templates?.length || person?.has_face_templates);
 
   return (
-    <>
-      <div className="page-toolbar">
+    <AuthGate
+      title="Person Profile"
+      description="View and manage private person details, verified facts, and facial biometric templates."
+      icon="people"
+    >
+      {loading ? (
+        <div className="loading-line"><span /> Loading profile…</div>
+      ) : !person ? (
+        <div className="error-banner">
+          <span>Person not found.</span>
+          <Link href="/people">Back to people</Link>
+        </div>
+      ) : (
+        <>
+          <div className="page-toolbar">
         <div>
           <Link href="/people" style={{ textDecoration: 'none', color: 'var(--primary)', fontSize: 13, fontWeight: 600 }}>
             ← Back to all people
@@ -596,6 +603,8 @@ export default function PersonDetailPage({
           </form>
         </div>
       </div>
-    </>
+      </>
+      )}
+    </AuthGate>
   );
 }
