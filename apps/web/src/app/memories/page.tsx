@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
+import InfoTooltip from '@/components/InfoTooltip';
 import MemoryCard from '@/components/MemoryCard';
 import AuthGate from '@/components/AuthGate';
 import { useAuth } from '@/components/AuthProvider';
@@ -384,9 +385,10 @@ export default function MemoriesPage() {
     >
       <div className="page-toolbar">
         <div>
-          <h2>Your Memory Shelf & Summaries</h2>
-          <p>
-            Persisted conversation summaries and evidence-backed facts. You have complete control over every detail.
+          <h2>Memory Shelf & Summaries</h2>
+          <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            Conversation summaries and verified facts.
+            <InfoTooltip content="Candidate facts are extracted with verbatim quotes and speaker attributions from sessions. Only approved facts surface during live conversations." />
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>

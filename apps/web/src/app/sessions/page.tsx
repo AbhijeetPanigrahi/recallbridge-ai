@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
+import InfoTooltip from '@/components/InfoTooltip';
 import AuthGate from '@/components/AuthGate';
 import { useAuth } from '@/components/AuthProvider';
 import { fetchSessions, deleteSession, bulkDeleteSessions, type Session } from '@/lib/api';
@@ -121,8 +122,9 @@ export default function SessionsPage() {
       <div className="page-toolbar">
         <div>
           <h2>Conversation Sessions</h2>
-          <p>
-            Past live sessions with audio transcription, Gemini summaries, and extracted memories.
+          <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            Past live sessions and extracted memories.
+            <InfoTooltip content="Each session captures timeline transcripts, AI summaries, and candidate facts. Transcripts are only stored if you opted in." />
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>

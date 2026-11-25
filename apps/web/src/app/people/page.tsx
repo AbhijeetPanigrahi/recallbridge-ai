@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
+import InfoTooltip from '@/components/InfoTooltip';
 import PersonModal from '@/components/PersonModal';
 import AuthGate from '@/components/AuthGate';
 import { useAuth } from '@/components/AuthProvider';
@@ -166,7 +167,10 @@ export default function PeoplePage() {
       <div className="page-toolbar">
         <div>
           <h2>Your people</h2>
-          <p>People you’ve chosen to remember. All profiles require verified, explicit consent.</p>
+          <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            People you’ve chosen to remember.
+            <InfoTooltip content="All profiles require verified, explicit consent. Biometric templates are stored locally in your private workspace and never leave your device." />
+          </p>
         </div>
         <button
           type="button"

@@ -36,6 +36,7 @@ export default function Icon({ name, size = 19 }: { name: string; size?: number 
     waveform: <><path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4"/></>,
     volume: <><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></>,
     copy: <><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></>,
+    info: <><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></>,
   };
   return <svg {...common}>{paths[name] ?? paths.spark}</svg>;
 }

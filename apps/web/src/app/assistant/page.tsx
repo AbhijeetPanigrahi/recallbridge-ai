@@ -13,12 +13,11 @@ import {
   deleteSession as apiDeleteSession,
   finalizeSession,
   updateSessionSpeakerMappings,
-  type Person,
   type Memory,
-  type TranscriptSegment,
 } from '@/lib/api';
 import { useFaceRecognition, type FaceMatchResult, type DetectedFace } from '@/lib/faceRecognition';
 import Icon from '@/components/Icons';
+import InfoTooltip from '@/components/InfoTooltip';
 import AudioWaveform from '@/components/AudioWaveform';
 import AuthGate from '@/components/AuthGate';
 
@@ -732,7 +731,10 @@ export default function AssistantPage() {
         <div className="page-toolbar">
           <div>
             <h2>Stay with the moment.</h2>
-            <p>Webcam recognition and Gemini Live transcription operate completely on your command.</p>
+            <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              Camera recognition and Gemini Live transcription.
+              <InfoTooltip content="All video frames are processed on-device. Audio streams directly to Gemini Live over a secure connection." />
+            </p>
           </div>
           <span className={`mode-pill ${state === 'listening' ? '' : 'muted'}`}>
             {state.toUpperCase()}
@@ -806,10 +808,12 @@ export default function AssistantPage() {
               <div className="camera-circle">
                 <Icon name="camera" size={24} />
               </div>
-              <strong>Private Camera Recognition</strong>
-              <p>
-                Local face recognition matches against enrolled profiles in this workspace only.
-                Video frames never leave this browser sandbox.
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <strong>Private Camera Recognition</strong>
+                <InfoTooltip content="On-device face recognition matches against enrolled profiles in this workspace only. Video frames never leave your browser sandbox." />
+              </div>
+              <p style={{ margin: '4px 0 16px', fontSize: 13, color: 'var(--text-muted)' }}>
+                Scan faces to automatically surface relevant facts and preferences.
               </p>
               <button
                 type="button"
@@ -1121,8 +1125,11 @@ export default function AssistantPage() {
         </div>
 
         <div>
-          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-            Approved facts for this person
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+              Approved facts
+            </span>
+            <InfoTooltip content="Only approved facts for recognized, consented contacts in your private workspace are surfaced." />
           </div>
           <div className="context-list">
             {contextMemories.map((m) => (
@@ -1145,17 +1152,16 @@ export default function AssistantPage() {
         </div>
 
         <div className="session-consent">
-          <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer', fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-primary)' }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer', fontSize: 12.5, color: 'var(--text-primary)' }}>
             <input
               type="checkbox"
               checked={consented}
               disabled={running}
               onChange={(e) => setConsented(e.target.checked)}
-              style={{ width: 16, height: 16, accentColor: 'var(--primary)', marginTop: 2, cursor: 'pointer' }}
+              style={{ width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }}
             />
-            <span>
-              I agree to send live audio to Google Gemini for real-time transcription.
-            </span>
+            <span>Enable streaming audio transcription</span>
+            <InfoTooltip content="Streams mono 16 kHz audio directly to Google Gemini for real-time captions. Raw audio is never persisted." />
           </label>
         </div>
 
@@ -1206,12 +1212,10 @@ export default function AssistantPage() {
                       onChange={(e) => setOptInSaveTranscript(e.target.checked)}
                       style={{ marginTop: 2, width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }}
                     />
-                    <span>
-                      <strong>Save full spoken transcript</strong>
-                      <span style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                        Off by default. When unchecked, speech is processed in-flight and discarded.
-                      </span>
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <strong style={{ fontSize: 12 }}>Save full spoken transcript</strong>
+                      <InfoTooltip content="Off by default. When unchecked, audio is transcribed in-flight and permanently discarded after memory extraction." />
+                    </div>
                   </label>
 
                   <button
@@ -1288,8 +1292,9 @@ export default function AssistantPage() {
           </div>
         )}
 
-        <div className="context-foot">
-          ⓘ Unenrolled people never receive context.
+        <div className="context-foot" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+          <span>Privacy protection active</span>
+          <InfoTooltip content="Unenrolled individuals never receive context or automatic profile matching." />
         </div>
       </aside>
 

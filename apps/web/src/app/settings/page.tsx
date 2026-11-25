@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Icon from '@/components/Icons';
+import InfoTooltip from '@/components/InfoTooltip';
 import { useTheme } from '@/components/ThemeProvider';
 import AuthGate from '@/components/AuthGate';
 import { useAuth } from '@/components/AuthProvider';
@@ -21,7 +22,7 @@ export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { user } = useAuth();
   const [health, setHealth] = useState<Health | null>(null);
-  const [settings, setSettings] = useState<WorkspaceSettings | null>(null);
+  const [, setSettings] = useState<WorkspaceSettings | null>(null);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -136,9 +137,18 @@ export default function SettingsPage() {
       <div className="page-toolbar">
         <div>
           <h2>Settings & Privacy</h2>
-          <p>Full control over your data boundaries, biometric templates, and external AI integrations.</p>
+          <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            Privacy controls and system settings.
+            <InfoTooltip content="Full control over biometric sensitivity, speech persistence, data isolation, and audit event logs." />
+          </p>
         </div>
       </div>
+
+      {loading && (
+        <div className="loading-line">
+          <span /> Loading workspace settings…
+        </div>
+      )}
 
       {error && (
         <div className="error-banner" role="alert">
@@ -256,37 +266,35 @@ export default function SettingsPage() {
               </div>
               <div>
                 <h3 style={{ margin: 0, fontSize: 15 }}>Workspace Configuration</h3>
-                <p style={{ margin: '2px 0 0', fontSize: 12 }}>Transcription retention and facial recognition confidence thresholds.</p>
+                <p style={{ margin: '2px 0 0', fontSize: 12 }}>Transcription and face recognition thresholds.</p>
               </div>
             </div>
 
             <div style={{ display: 'grid', gap: 18, marginTop: 4 }}>
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 12, cursor: 'pointer', fontSize: 13, color: 'var(--text-primary)', background: 'var(--surface-subtle)', padding: 14, borderRadius: 'var(--radius-md)', border: '1px solid var(--line)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 13, color: 'var(--text-primary)', background: 'var(--surface-subtle)', padding: '12px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--line)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <strong>Save full spoken transcripts</strong>
+                  <InfoTooltip content="When disabled, spoken audio and transcripts are discarded after memories are extracted." />
+                </div>
                 <input
                   type="checkbox"
                   checked={saveTranscripts}
                   onChange={(e) => setSaveTranscripts(e.target.checked)}
-                  style={{ marginTop: 2, width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }}
+                  style={{ width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }}
                 />
-                <div>
-                  <strong>Save full spoken transcripts by default</strong>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.5 }}>
-                    When enabled, spoken words captured during live sessions will be persisted. When disabled, raw speech is discarded after memories are extracted.
-                  </div>
-                </div>
               </label>
 
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
-                    Face Recognition Match Threshold
-                  </span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+                      Face Match Sensitivity
+                    </span>
+                    <InfoTooltip content="Cosine threshold. Lower is stricter (fewer false positives); 0.55 is recommended." />
+                  </div>
                   <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary)', background: 'var(--primary-surface)', border: '1px solid var(--primary-border)', padding: '2px 8px', borderRadius: 'var(--radius-full)' }}>
                     {threshold.toFixed(2)}
                   </span>
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
-                  Lower is stricter (fewer false positives); higher is more lenient (0.45 – 0.65 recommended).
                 </div>
                 <input
                   id="threshold-slider"
@@ -306,9 +314,12 @@ export default function SettingsPage() {
               </div>
 
               <div>
-                <label htmlFor="pref-lang-select" style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: 6 }}>
-                  Preferred Assistant Language
-                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <label htmlFor="pref-lang-select" style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+                    Preferred Assistant Language
+                  </label>
+                  <InfoTooltip content="Primary language for speech recognition and memory summarization." />
+                </div>
                 <select
                   id="pref-lang-select"
                   value={prefLang}
@@ -345,15 +356,15 @@ export default function SettingsPage() {
                 <Icon name="shield" size={18} />
               </div>
               <div>
-                <h3 style={{ margin: 0, fontSize: 15 }}>Your Privacy & Data Export</h3>
-                <p style={{ margin: '2px 0 0', fontSize: 12 }}>RecallBridge stores all memories and profiles privately in your workspace.</p>
+                <h3 style={{ margin: 0, fontSize: 15 }}>Privacy & Data Controls</h3>
+                <p style={{ margin: '2px 0 0', fontSize: 12 }}>Export or purge workspace data.</p>
               </div>
             </div>
 
             <div className="setting-line">
-              <div>
-                <b>Export All Workspace Data</b>
-                <small>Download a full, transparent JSON export of your people, memories, and sessions.</small>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <b>Export Workspace Archive</b>
+                <InfoTooltip content="Download a transparent JSON archive containing all enrolled contacts, verified memories, and sessions." />
               </div>
               <button
                 type="button"
@@ -361,23 +372,23 @@ export default function SettingsPage() {
                 disabled={exporting}
                 onClick={handleExportData}
               >
-                {exporting ? 'Exporting…' : 'Download JSON export'}
+                {exporting ? 'Exporting…' : 'Export JSON'}
               </button>
             </div>
 
             <div className="setting-line">
-              <div>
-                <b style={{ color: 'var(--danger)' }}>Purge all memories</b>
-                <small>Permanently purge all approved and proposed memory facts from this workspace.</small>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <b style={{ color: 'var(--danger)' }}>Purge All Memories</b>
+                <InfoTooltip content="Irreversibly deletes all memories in this workspace. Enrolled people profiles are preserved." />
               </div>
               <button
                 type="button"
                 className="subtle-danger"
-                style={{ cursor: 'pointer', padding: '6px 12px', borderRadius: 'var(--radius-sm)', fontSize: 12.5 }}
+                style={{ cursor: 'pointer', padding: '6px 14px', borderRadius: 'var(--radius-sm)', fontSize: 12.5 }}
                 disabled={clearing}
                 onClick={handleDeleteAllMemories}
               >
-                {clearing ? 'Clearing…' : 'Purge all memories'}
+                {clearing ? 'Clearing…' : 'Purge memories'}
               </button>
             </div>
           </div>
@@ -386,8 +397,11 @@ export default function SettingsPage() {
         {/* Right Column: Service Diagnostics & Audit Log */}
         <div style={{ display: 'grid', gap: 20 }}>
           <div className="settings-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h3 style={{ margin: 0, fontSize: 15 }}>Service Diagnostics</h3>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <h3 style={{ margin: 0, fontSize: 15 }}>Service Diagnostics</h3>
+                <InfoTooltip content="Real-time status of local face models, Gemini Live audio streaming, and database cluster." />
+              </div>
               <button
                 type="button"
                 className="text-button"
@@ -397,7 +411,6 @@ export default function SettingsPage() {
                 Refresh
               </button>
             </div>
-            <p style={{ margin: '0 0 10px', fontSize: 12 }}>Live operational status of your local environment and connected AI engines.</p>
 
             <div style={{ display: 'grid', gap: 8 }}>
               <div className="readiness-item" style={{ background: 'var(--surface-subtle)', padding: '10px 12px', borderRadius: 'var(--radius-sm)' }}>
@@ -432,8 +445,10 @@ export default function SettingsPage() {
 
           {/* Recent Audit Log */}
           <div className="settings-card">
-            <h3 style={{ margin: 0, fontSize: 15 }}>Security & Audit Log</h3>
-            <p style={{ margin: '0 0 10px', fontSize: 12 }}>Immutable record of state changes, memory reviews, and privacy actions.</p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+              <h3 style={{ margin: 0, fontSize: 15 }}>Security & Audit Log</h3>
+              <InfoTooltip content="Immutable audit trail of profile creation, memory approvals, consent records, and data purges." />
+            </div>
 
             <div style={{ maxHeight: 260, overflow: 'auto', display: 'grid', gap: 6 }}>
               {auditEvents.map((e) => (
