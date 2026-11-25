@@ -1,3 +1,5 @@
+import hashlib
+import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Any
 import jwt
@@ -8,6 +10,24 @@ from app.config import get_settings
 from app import store
 
 settings = get_settings()
+
+
+def resolve_user_workspace(email: str, existing_ws_id: str | None = None) -> str:
+    """
+    Deterministically resolve workspace isolation per user.
+    - Owner/dev email preserves initial 'local-dev' data.
+    - Instant Test Passkey evaluation account gets its own dedicated evaluation sandbox 'ws_demo_evaluation'.
+    - Any other Google OAuth user receives a deterministic, strictly isolated workspace 'ws_<hash>'.
+    """
+    clean = email.lower().strip()
+    if clean in ("abhijeetpanigrahi912@gmail.com", "abhijeet@recallbridge.test"):
+        return "local-dev"
+    if clean in ("demo@recallbridge.local", "owner@recallbridge.local", "caregiver@recallbridge.local"):
+        return "ws_demo_evaluation"
+    if existing_ws_id and existing_ws_id not in ("local-dev", "ws_demo_evaluation"):
+        return existing_ws_id
+    h = hashlib.sha256(clean.encode()).hexdigest()[:12]
+    return f"ws_{h}"
 
 
 def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
@@ -54,12 +74,12 @@ async def get_or_create_user(
     role: str = "primary_user",
     workspace_id: str | None = None
 ) -> dict[str, Any]:
-    """Look up a user by email, or create a new user profile with workspace isolation."""
+    """Look up a user by email, or create a new user profile with strict workspace isolation."""
     users = await store.all_docs("users")
-    user = next((u for u in users if u.get("email") == email), None)
+    user = next((u for u in users if u.get("email", "").lower().strip() == email.lower().strip()), None)
+    proper_ws_id = resolve_user_workspace(email, workspace_id or (user.get("workspace_id") if user else None))
 
     if user:
-        # Update metadata if needed
         updated = False
         if avatar_url and user.get("avatar_url") != avatar_url:
             user["avatar_url"] = avatar_url
@@ -67,22 +87,23 @@ async def get_or_create_user(
         if name and user.get("name") != name:
             user["name"] = name
             updated = True
+        # Heal any user document whose workspace_id was previously corrupted with shared local-dev
+        if user.get("workspace_id") != proper_ws_id:
+            user["workspace_id"] = proper_ws_id
+            updated = True
         if updated:
             await store.save_doc("users", user)
         return user
 
     # Create new user
-    import uuid
     user_id = f"user_{uuid.uuid4().hex[:12]}"
-    user_workspace_id = workspace_id or f"ws_{uuid.uuid4().hex[:12]}"
-    
     new_user = {
         "id": user_id,
         "email": email,
         "name": name,
         "avatar_url": avatar_url,
         "role": role,  # 'primary_user' or 'caregiver'
-        "workspace_id": user_workspace_id,
+        "workspace_id": proper_ws_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }

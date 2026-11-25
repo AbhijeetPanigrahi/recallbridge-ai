@@ -96,7 +96,7 @@ export default function AuthGate({ title, description, icon = 'shield', children
           <button
             type="button"
             className="outline-button"
-            onClick={() => loginDemoUser('primary_user', 'Primary Owner', 'owner@recallbridge.local')}
+            onClick={() => loginDemoUser('primary_user', 'Evaluation Reviewer', 'demo@recallbridge.local')}
             style={{ minHeight: 44, padding: '0 18px', fontSize: 13.5 }}
           >
             Explore with Instant Test Passkey →

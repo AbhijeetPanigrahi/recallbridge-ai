@@ -230,7 +230,7 @@ async def auth_demo(body: DemoLoginInput):
         name=body.name,
         avatar_url="",
         role=body.role if body.role in ("primary_user", "caregiver") else "primary_user",
-        workspace_id="local-dev" if ("demo" in body.email or "local" in body.email or "owner" in body.email) else None
+        workspace_id="ws_demo_evaluation"
     )
 
     token = create_access_token({
@@ -239,7 +239,7 @@ async def auth_demo(body: DemoLoginInput):
         "name": user["name"],
         "avatar_url": user.get("avatar_url", ""),
         "role": user.get("role", "primary_user"),
-        "workspace_id": user.get("workspace_id", "local-dev")
+        "workspace_id": user.get("workspace_id", "ws_demo_evaluation")
     })
 
     return {
@@ -340,12 +340,13 @@ async def execute_person_deletion(person_id: str) -> dict | None:
         return None
 
     display_name = person.get("display_name", "")
+    ws_id = person.get("workspace_id", "local-dev")
     
     # 1. Delete person profile (includes face templates and consent)
     await store.delete_doc("people", person_id)
 
-    # 2. Cascade delete all linked memories
-    all_memories = await store.all_docs("memories")
+    # 2. Cascade delete all linked memories in user's workspace
+    all_memories = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
     deleted_memory_ids = set()
     deleted_memories_count = 0
     for memory in all_memories:
@@ -368,9 +369,9 @@ async def execute_person_deletion(person_id: str) -> dict | None:
         if modified:
             await store.save_doc("memories", memory)
 
-    # 4. Handle sessions and transcript segments
-    all_sessions = await store.all_docs("sessions")
-    all_segments = await store.all_docs("transcript_segments")
+    # 4. Handle sessions and transcript segments in user's workspace
+    all_sessions = [s for s in await store.all_docs("sessions") if s.get("workspace_id", "local-dev") == ws_id]
+    all_segments = [seg for seg in await store.all_docs("transcript_segments") if seg.get("workspace_id", "local-dev") == ws_id]
     deleted_sessions_count = 0
     deleted_segments_count = 0
     redacted_sessions_count = 0
@@ -1014,6 +1015,8 @@ async def memory_search(body: dict, current_user: dict = Depends(get_current_use
     if not hits:
         rows = await store.all_docs("memories")
         for memory in rows:
+            if memory.get("workspace_id", "local-dev") != ws_id:
+                continue
             if memory.get("status") != "approved" or memory.get("deleted_at"):
                 continue
             if not include_superseded and memory.get("superseded_by_memory_id"):
@@ -1034,6 +1037,8 @@ async def memory_search(body: dict, current_user: dict = Depends(get_current_use
     all_sessions = await store.all_docs("sessions")
     session_hits = []
     for s in all_sessions:
+        if s.get("workspace_id", "local-dev") != ws_id:
+            continue
         summary_text = s.get("summary")
         if not summary_text:
             continue
@@ -1676,12 +1681,12 @@ async def sessions_bulk_delete(body: BulkDeleteSessionsInput, current_user: dict
     deleted_memories = 0
     failed_ids = []
 
-    all_segments = await store.all_docs("transcript_segments")
-    all_memories = await store.all_docs("memories")
+    all_segments = [seg for seg in await store.all_docs("transcript_segments") if seg.get("workspace_id", "local-dev") == ws_id]
+    all_memories = [m for m in await store.all_docs("memories") if m.get("workspace_id", "local-dev") == ws_id]
 
     for sid in target_ids:
         session = await store.get_doc("sessions", sid)
-        if not session:
+        if not session or session.get("workspace_id", "local-dev") != ws_id:
             failed_ids.append(sid)
             continue
 
@@ -1841,20 +1846,6 @@ async def privacy_delete_all_memories(body: PrivacyDeleteInput, current_user: di
         "entity_type": "memories",
         "entity_id": "all",
         "workspace_id": ws_id,
-        "timestamp": store.utc_now(),
-        "metadata": {"deleted_count": count}
-    })
-    return {"deleted": True, "count": count}
-    all_memories = await store.all_docs("memories")
-    count = 0
-    for m in all_memories:
-        await store.delete_doc("memories", m["id"])
-        count += 1
-    await store.save_doc("audit_events", {
-        "id": str(uuid4()),
-        "action": "purged_all",
-        "entity_type": "memories",
-        "entity_id": "all",
         "timestamp": store.utc_now(),
         "metadata": {"deleted_count": count}
     })

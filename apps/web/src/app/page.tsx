@@ -100,10 +100,12 @@ export default function Home() {
     <>
       <div className="welcome-row">
         <div>
-          <div className="eyebrow">Personal Memory Assistant</div>
-          <h1>A little more in reach.</h1>
+          <div className="eyebrow">{user ? 'Personal Memory Space' : 'Private Cognitive Companion'}</div>
+          <h1>{user ? `Welcome back, ${user.name.split(' ')[0]}.` : 'A little more in reach.'}</h1>
           <p className="subheading">
-            A calm, private space for the people, moments, and details you want to remember.
+            {user
+              ? 'Here is an overview of your enrolled contacts, verified memories, and active cognitive assists.'
+              : 'A calm, private space for the people, moments, and details you want to remember.'}
           </p>
         </div>
       </div>
@@ -121,75 +123,8 @@ export default function Home() {
         </div>
       )}
 
-      {!user && (
-        <section
-          role="region"
-          aria-label="Sign in to your memory space"
-          style={{
-            background: 'var(--surface)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--radius-xl)',
-            padding: '28px 26px',
-            marginBottom: 24,
-            boxShadow: 'var(--shadow-xs)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 16,
-            animation: 'fadeInSlideUp 0.3s ease',
-          }}
-        >
-          <div style={{ maxWidth: 680 }}>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: 11,
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: 0.5,
-                color: 'var(--primary)',
-                background: 'var(--primary-surface)',
-                border: '1px solid var(--primary-border)',
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-full)',
-                marginBottom: 8,
-              }}
-            >
-              <Icon name="shield" size={13} />
-              Cryptographically Isolated Memory Space
-            </div>
-            <h2 style={{ fontSize: 21, fontWeight: 700, margin: '4px 0 8px', color: 'var(--text-primary)' }}>
-              Sign in to unlock your personal workspace.
-            </h2>
-            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, lineHeight: 1.5, margin: 0 }}>
-              RecallBridge strictly isolates all enrolled contacts, verified memories, and biometric templates. 
-              Sign in with your Google account or explore immediately using our instant evaluation test passkey.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => setShowLoginModal(true)}
-              style={{ minHeight: 40, padding: '0 18px', fontSize: 13.5 }}
-            >
-              <Icon name="spark" size={15} /> Sign In to Workspace
-            </button>
-            <button
-              type="button"
-              className="outline-button"
-              onClick={() => loginDemoUser('primary_user', 'Primary Owner', 'owner@recallbridge.local')}
-              style={{ minHeight: 40, padding: '0 16px', fontSize: 13 }}
-            >
-              Explore with Instant Test Passkey →
-            </button>
-          </div>
-        </section>
-      )}
-
       {/* Review Alert Banner */}
-      {proposed.length > 0 && (
+      {user && proposed.length > 0 && (
         <div
           role="region"
           aria-label="Pending Memory Reviews"
@@ -242,32 +177,58 @@ export default function Home() {
       <section className="hero-card">
         <div className="hero-copy">
           <div className="hero-kicker">
-            <span className="hero-spark">✳</span> Consent-First Cognitive Support
+            <span className="hero-spark">✳</span> {user ? 'Consent-First Cognitive Support' : 'Privacy-First Architecture'}
           </div>
           <h2>
-            Be present in the conversation.
+            {user ? 'Be present in the conversation.' : 'Memory support that stays strictly private.'}
           </h2>
           <p>
-            RecallBridge keeps key context, relationships, and preferences close—so you can focus entirely on the person in front of you.
+            {user
+              ? 'RecallBridge keeps key context, relationships, and preferences close—so you can focus entirely on the person in front of you.'
+              : 'RecallBridge helps recognize familiar faces and recall verified conversation details in real time. Face biometrics never leave your browser sandbox, and cloud transcriptions require your explicit command.'}
           </p>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <Link href="/assistant" style={{ textDecoration: 'none' }}>
-              <button
-                type="button"
-                className="primary-button"
-              >
-                Open live assistant <Icon name="arrow" size={15} />
-              </button>
-            </Link>
-            <Link href="/people" style={{ textDecoration: 'none' }}>
-              <button type="button" className="outline-button">
-                <Icon name="people" size={15} /> Enrolled people
-              </button>
-            </Link>
+            {user ? (
+              <>
+                <Link href="/assistant" style={{ textDecoration: 'none' }}>
+                  <button type="button" className="primary-button">
+                    Open live assistant <Icon name="arrow" size={15} />
+                  </button>
+                </Link>
+                <Link href="/people" style={{ textDecoration: 'none' }}>
+                  <button type="button" className="outline-button">
+                    <Icon name="people" size={15} /> Enrolled people
+                  </button>
+                </Link>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => setShowLoginModal(true)}
+                  style={{ minHeight: 40, padding: '0 18px', fontSize: 13.5 }}
+                >
+                  <Icon name="spark" size={15} /> Sign in to workspace
+                </button>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => loginDemoUser('primary_user', 'Evaluation Reviewer', 'demo@recallbridge.local')}
+                  style={{ minHeight: 40, padding: '0 16px', fontSize: 13 }}
+                >
+                  Explore with Instant Test Passkey →
+                </button>
+              </>
+            )}
           </div>
           <div className="hero-footnote">
             <Icon name="shield" size={14} />
-            <span>Camera and microphone operate strictly on your explicit command.</span>
+            <span>
+              {user
+                ? 'Camera and microphone operate strictly on your explicit command.'
+                : 'Zero video frames or biometric templates leave your device. Multi-tenant privacy guaranteed.'}
+            </span>
           </div>
         </div>
 
@@ -322,8 +283,121 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Stats Grid with dynamic count-up animations */}
-      <section className="stats-grid">
+      {/* When signed out: Architecture & Security Overview Cards */}
+      {!user && (
+        <section
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gap: 16,
+            marginBottom: 32,
+          }}
+        >
+          <div
+            style={{
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-xl)',
+              padding: '24px 22px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              boxShadow: 'var(--shadow-xs)',
+            }}
+          >
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--primary-surface)',
+                color: 'var(--primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                border: '1px solid var(--primary-border)',
+              }}
+            >
+              <Icon name="camera" size={18} />
+            </div>
+            <strong style={{ fontSize: 14.5, color: 'var(--text-primary)' }}>1. Local Face Detection</strong>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              SSD MobileNet extracts 128-dimensional biometric embeddings in your browser sandbox. Video frames never leave your local device.
+            </p>
+          </div>
+
+          <div
+            style={{
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-xl)',
+              padding: '24px 22px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              boxShadow: 'var(--shadow-xs)',
+            }}
+          >
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--mint-surface, rgba(16, 185, 129, 0.1))',
+                color: 'var(--mint, #10b981)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                border: '1px solid var(--mint-border, rgba(16, 185, 129, 0.2))',
+              }}
+            >
+              <Icon name="mic" size={18} />
+            </div>
+            <strong style={{ fontSize: 14.5, color: 'var(--text-primary)' }}>2. Live Conversational Stream</strong>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              Bidirectional audio streaming with Google Gemini transcribes dialog in real time and attributes facts to recognized speakers.
+            </p>
+          </div>
+
+          <div
+            style={{
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-xl)',
+              padding: '24px 22px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              boxShadow: 'var(--shadow-xs)',
+            }}
+          >
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--warning-surface, rgba(245, 158, 11, 0.1))',
+                color: 'var(--warning, #d97706)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                border: '1px solid var(--warning-border, rgba(245, 158, 11, 0.2))',
+              }}
+            >
+              <Icon name="shield" size={18} />
+            </div>
+            <strong style={{ fontSize: 14.5, color: 'var(--text-primary)' }}>3. Consent-First Retention</strong>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              Extracted memories are placed in a review queue. Nothing is committed to persistent storage without your explicit approval.
+            </p>
+          </div>
+        </section>
+      )}
+
+      {/* When signed in: Stats Grid, Summaries, and Memories */}
+      {user && (
+        <>
+          <section className="stats-grid">
         <div className="stat-card">
           <div className="stat-top">
             <span>People you know</span>
@@ -493,6 +567,8 @@ export default function Home() {
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* READINESS & ENVIRONMENT SECTION */}
       <section className="readiness-row">

@@ -181,13 +181,13 @@ export default function AuthModal() {
             onClick={() =>
               loginDemoUser(
                 selectedRole,
-                selectedRole === 'primary_user' ? 'Primary Owner' : 'Dr. Caregiver',
-                selectedRole === 'primary_user' ? 'owner@recallbridge.local' : 'caregiver@recallbridge.local'
+                selectedRole === 'primary_user' ? 'Evaluation Reviewer' : 'Guest Caregiver',
+                selectedRole === 'primary_user' ? 'demo@recallbridge.local' : 'caregiver@recallbridge.local'
               )
             }
           >
             <Icon name="spark" size={14} />
-            Sign in as {selectedRole === 'primary_user' ? 'Primary Owner' : 'Caregiver'} (Instant Test Passkey)
+            Sign in as {selectedRole === 'primary_user' ? 'Reviewer' : 'Caregiver'} (Instant Test Passkey)
           </button>
         </div>
       </div>

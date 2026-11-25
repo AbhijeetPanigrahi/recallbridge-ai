@@ -64,9 +64,7 @@ async def get_doc(collection: str, doc_id: str) -> dict[str, Any] | None:
     if collection not in COLLECTIONS:
         raise ValueError("Unknown collection")
     if _mongo:
-        row = await _mongo[settings.mongodb_database][collection].find_one(
-            {"_id": doc_id, "workspace_id": "local-dev"}
-        )
+        row = await _mongo[settings.mongodb_database][collection].find_one({"_id": doc_id})
         if row:
             row["id"] = str(row.pop("_id"))
         return row
@@ -82,7 +80,7 @@ async def all_docs(collection: str) -> list[dict[str, Any]]:
     if collection not in COLLECTIONS:
         raise ValueError("Unknown collection")
     if _mongo:
-        rows = await _mongo[settings.mongodb_database][collection].find({"workspace_id": "local-dev"}).to_list(length=1000)
+        rows = await _mongo[settings.mongodb_database][collection].find({}).to_list(length=2000)
         for row in rows:
             row["id"] = str(row.pop("_id"))
         return rows
@@ -94,12 +92,14 @@ async def all_docs(collection: str) -> list[dict[str, Any]]:
 async def save_doc(collection: str, doc: dict[str, Any]) -> dict[str, Any]:
     if collection not in COLLECTIONS:
         raise ValueError("Unknown collection")
-    clean = {**doc, "workspace_id": "local-dev"}
+    clean = dict(doc)
+    if "workspace_id" not in clean and collection != "users":
+        clean["workspace_id"] = "local-dev"
     if _mongo:
         row = {k: v for k, v in clean.items() if k != "id"}
         row["_id"] = clean["id"]
         if clean.get("id"):
-            await _mongo[settings.mongodb_database][collection].replace_one({"_id": clean["id"], "workspace_id": "local-dev"}, row, upsert=True)
+            await _mongo[settings.mongodb_database][collection].replace_one({"_id": clean["id"]}, row, upsert=True)
             return clean
         result = await _mongo[settings.mongodb_database][collection].insert_one(row)
         clean["id"] = str(result.inserted_id)
@@ -122,7 +122,7 @@ async def save_doc(collection: str, doc: dict[str, Any]) -> dict[str, Any]:
 
 async def delete_doc(collection: str, doc_id: str) -> bool:
     if _mongo:
-        result = await _mongo[settings.mongodb_database][collection].delete_one({"_id": doc_id, "workspace_id": "local-dev"})
+        result = await _mongo[settings.mongodb_database][collection].delete_one({"_id": doc_id})
         return result.deleted_count > 0
     async with LOCK:
         data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
