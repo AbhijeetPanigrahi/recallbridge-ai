@@ -3,6 +3,7 @@
 import { use, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
+import ConflictModal from '@/components/ConflictModal';
 import AuthGate from '@/components/AuthGate';
 import { useAuth } from '@/components/AuthProvider';
 import {
@@ -11,9 +12,12 @@ import {
   deleteSession,
   updateSessionSpeakerMappings,
   fetchPeople,
+  checkMemoryConflict,
+  resolveMemoryConflict,
   type Session,
   type Memory,
   type Person,
+  type ConflictItem,
 } from '@/lib/api';
 import { useRouter } from 'next/navigation';
 
@@ -35,6 +39,11 @@ export default function SessionDetailPage({
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
+  const [conflictModal, setConflictModal] = useState<{
+    memory: Memory;
+    conflicts: ConflictItem[];
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!user) {
@@ -77,13 +86,53 @@ export default function SessionDetailPage({
     }
   };
 
-  const handleUpdateMemoryStatus = async (memoryId: string, status: 'approved' | 'rejected') => {
+  const handleUpdateMemoryStatus = async (m: Memory, status: 'approved' | 'rejected') => {
     try {
-      await updateMemory(memoryId, { status });
-      setSuccessMsg(`Fact status updated to ${status}.`);
+      if (status === 'approved' && m.person_id) {
+        const conflictInfo = await checkMemoryConflict({
+          proposed_memory_id: m.id,
+          person_id: m.person_id,
+        }).catch(() => null);
+
+        if (conflictInfo?.has_conflicts && conflictInfo.conflicts.length > 0) {
+          setConflictModal({ memory: m, conflicts: conflictInfo.conflicts });
+          return;
+        }
+      }
+      await updateMemory(m.id, { status });
+      setSuccessMsg(status === 'approved' ? 'Fact saved to memories.' : 'Fact declined.');
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update memory status');
+    }
+  };
+
+  const handleResolveSessionConflict = async (
+    action: 'replace_existing' | 'keep_both' | 'reject_new',
+    existingMemoryId?: string,
+  ) => {
+    if (!conflictModal) return;
+    setResolvingConflict(true);
+    try {
+      await resolveMemoryConflict(
+        conflictModal.memory.id,
+        action,
+        existingMemoryId,
+        conflictModal.memory.person_id,
+      );
+      setConflictModal(null);
+      setSuccessMsg(
+        action === 'replace_existing'
+          ? 'Updated! New memory saved and older fact archived in History.'
+          : action === 'keep_both'
+          ? 'Both memories saved and active.'
+          : 'New memory declined.'
+      );
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resolve conflict');
+    } finally {
+      setResolvingConflict(false);
     }
   };
 
@@ -471,7 +520,7 @@ export default function SessionDetailPage({
                         type="button"
                         className="approve-button"
                         style={{ fontSize: 13, padding: '6px 14px' }}
-                        onClick={() => void handleUpdateMemoryStatus(m.id, 'approved')}
+                        onClick={() => void handleUpdateMemoryStatus(m, 'approved')}
                       >
                         <Icon name="check" size={14} /> Approve fact
                       </button>
@@ -479,7 +528,7 @@ export default function SessionDetailPage({
                         type="button"
                         className="reject-button"
                         style={{ fontSize: 13, padding: '6px 14px' }}
-                        onClick={() => void handleUpdateMemoryStatus(m.id, 'rejected')}
+                        onClick={() => void handleUpdateMemoryStatus(m, 'rejected')}
                       >
                         Reject
                       </button>
@@ -598,6 +647,23 @@ export default function SessionDetailPage({
       </div>
       </>
       )}
+
+      <ConflictModal
+        open={Boolean(conflictModal)}
+        personName={
+          conflictModal?.memory.person_id
+            ? people.find((p) => p.id === conflictModal.memory.person_id)?.display_name || 'this contact'
+            : 'this contact'
+        }
+        newClaim={conflictModal?.memory.claim || ''}
+        newCategory={conflictModal?.memory.category || 'other'}
+        conflicts={conflictModal?.conflicts || []}
+        busy={resolvingConflict}
+        onReplaceOld={(existingId) => void handleResolveSessionConflict('replace_existing', existingId)}
+        onKeepBoth={() => void handleResolveSessionConflict('keep_both')}
+        onRejectOrCancel={() => void handleResolveSessionConflict('reject_new')}
+        onClose={() => setConflictModal(null)}
+      />
     </AuthGate>
   );
 }

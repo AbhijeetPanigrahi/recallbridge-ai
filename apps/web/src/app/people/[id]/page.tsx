@@ -468,7 +468,7 @@ export default function PersonDetailPage({
                 }}
               >
                 <summary style={{ fontSize: 13, fontWeight: 650, color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                  📜 Memory History & Superseded Facts ({supersededMemories.length})
+                  📜 Memory History & Replaced Facts ({supersededMemories.length})
                 </summary>
                 <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
                   {supersededMemories.map((m) => (
@@ -477,6 +477,7 @@ export default function PersonDetailPage({
                       memory={m}
                       name={person.display_name}
                       tone="mint"
+                      replacedByClaim={memories.find((x) => x.id === m.superseded_by_memory_id)?.claim}
                       onDelete={handleDeleteMemory}
                     />
                   ))}

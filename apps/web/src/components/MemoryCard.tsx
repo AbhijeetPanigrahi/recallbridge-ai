@@ -16,6 +16,7 @@ export default function MemoryCard({
   memory,
   name,
   tone,
+  replacedByClaim,
   onEdit,
   onDelete,
   selectable,
@@ -25,6 +26,7 @@ export default function MemoryCard({
   memory: Memory;
   name: string;
   tone: string;
+  replacedByClaim?: string | null;
   onEdit?: (memory: Memory) => void;
   onDelete?: (memory: Memory) => void;
   selectable?: boolean;
@@ -74,6 +76,7 @@ export default function MemoryCard({
           )}
           {memory.superseded_by_memory_id && (
             <span
+              title="This older fact was replaced by newer information and is archived for history."
               style={{
                 fontSize: 10,
                 background: 'var(--danger-surface)',
@@ -85,11 +88,12 @@ export default function MemoryCard({
                 letterSpacing: 0.4,
               }}
             >
-              SUPERSEDED
+              REPLACED
             </span>
           )}
           {memory.supersedes_memory_id && !memory.superseded_by_memory_id && (
             <span
+              title="This fact updated or replaced an older memory."
               style={{
                 fontSize: 10,
                 background: 'var(--info-surface)',
@@ -101,11 +105,29 @@ export default function MemoryCard({
                 letterSpacing: 0.4,
               }}
             >
-              UPDATED FACT
+              UPDATED
             </span>
           )}
         </div>
-        <h4>{memory.claim}</h4>
+        <h4 style={memory.superseded_by_memory_id ? { color: 'var(--text-muted)', textDecoration: 'line-through', textDecorationColor: 'var(--line-strong)' } : undefined}>
+          {memory.claim}
+        </h4>
+        {memory.superseded_by_memory_id && replacedByClaim && (
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--primary)',
+              background: 'var(--primary-surface)',
+              border: '1px solid var(--primary-border)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '6px 10px',
+              margin: '6px 0',
+              fontWeight: 550,
+            }}
+          >
+            Updated to → &ldquo;{replacedByClaim}&rdquo;
+          </div>
+        )}
         {memory.evidence_quote && (
           <details className="evidence">
             <summary>View source evidence quote</summary>

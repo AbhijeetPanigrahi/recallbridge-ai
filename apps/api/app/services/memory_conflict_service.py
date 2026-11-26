@@ -9,6 +9,7 @@ Never silently overwrites or deletes existing memories.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -117,11 +118,15 @@ def fallback_heuristic_classifier(proposed_claim: str, existing_claim: str) -> d
     e_lower = existing_claim.casefold()
 
     # Temporal / supersede cues
-    supersede_cues = ["moved to", "relocated to", "now works at", "joined", "left", "switched to", "new job", "promoted to"]
+    supersede_cues = [
+        "moved to", "relocated to", "now works at", "joined", "left",
+        "switched to", "new job", "promoted to", "no longer", "stopped",
+        "quit", "changed to", "updated to",
+    ]
     if any(cue in p_lower for cue in supersede_cues):
         return {
             "relationship": "supersedes",
-            "confidence": 0.8,
+            "confidence": 0.85,
             "explanation": "New statement indicates an update or change of status.",
         }
 
@@ -134,12 +139,27 @@ def fallback_heuristic_classifier(proposed_claim: str, existing_claim: str) -> d
             "explanation": "New statement describes a transient trip or temporary action.",
         }
 
-    # Direct negation or contradiction cues
-    if ("does not" in p_lower and "does" in e_lower) or ("vegetarian" in p_lower and "eats meat" in e_lower) or ("lives in" in p_lower and "lives in" in e_lower):
-        if p_lower != e_lower:
+    # Direct negation or contradiction cues (covering opposites)
+    opposite_pairs = [
+        ("does not", "does"),
+        ("doesn't", "does"),
+        ("don't", "do"),
+        ("hates", "likes"),
+        ("hates", "loves"),
+        ("dislikes", "likes"),
+        ("dislikes", "loves"),
+        ("allergic to", "eats"),
+        ("allergic to", "loves"),
+        ("vegetarian", "eats meat"),
+        ("vegan", "eats meat"),
+        ("lives in", "lives in"),
+        ("works at", "works at"),
+    ]
+    for a, b in opposite_pairs:
+        if ((a in p_lower and b in e_lower) or (b in p_lower and a in e_lower)) and p_lower != e_lower:
             return {
                 "relationship": "contradiction",
-                "confidence": 0.8,
+                "confidence": 0.82,
                 "explanation": "Statements make mutually exclusive claims for the same attribute.",
             }
 
@@ -233,17 +253,22 @@ async def check_memory_conflicts(
     proposed_claim = proposed_memory.get("claim", "")
     proposed_category = proposed_memory.get("category", "")
 
-    for existing in filtered_candidates:
-        result = await classify_memory_pair(
-            proposed_claim=proposed_claim,
-            proposed_category=proposed_category,
-            existing_claim=existing.get("claim", ""),
-            existing_category=existing.get("category", ""),
-            existing_date=existing.get("created_at", ""),
-            person_name=person_name,
-            settings=settings,
-        )
+    results = await asyncio.gather(
+        *[
+            classify_memory_pair(
+                proposed_claim=proposed_claim,
+                proposed_category=proposed_category,
+                existing_claim=existing.get("claim", ""),
+                existing_category=existing.get("category", ""),
+                existing_date=existing.get("created_at", ""),
+                person_name=person_name,
+                settings=settings,
+            )
+            for existing in filtered_candidates
+        ]
+    )
 
+    for existing, result in zip(filtered_candidates, results):
         rel = result.get("relationship")
         # contradiction, supersedes, and uncertain trigger conflict workflow
         if rel in {"contradiction", "supersedes", "uncertain"}:
@@ -257,6 +282,9 @@ async def check_memory_conflicts(
                 "explanation": result.get("explanation", ""),
             })
             conflict_types.add(rel)
+
+    priority = {"contradiction": 0, "supersedes": 1, "uncertain": 2}
+    conflicts.sort(key=lambda c: (priority.get(c["relationship"], 3), -float(c.get("confidence", 0))))
 
     has_conflicts = len(conflicts) > 0
     # Determine dominant conflict type: contradiction > supersedes > uncertain

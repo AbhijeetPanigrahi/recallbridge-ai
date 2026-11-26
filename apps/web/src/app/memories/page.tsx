@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Icon from '@/components/Icons';
 import InfoTooltip from '@/components/InfoTooltip';
 import MemoryCard from '@/components/MemoryCard';
+import ConflictModal from '@/components/ConflictModal';
 import AuthGate from '@/components/AuthGate';
 import { useAuth } from '@/components/AuthProvider';
 import {
@@ -26,11 +27,12 @@ import {
   type ConflictItem,
 } from '@/lib/api';
 
-type Tab = 'summaries' | 'review' | 'approved' | 'rejected';
+type Tab = 'review' | 'approved' | 'archive' | 'summaries';
 
 export default function MemoriesPage() {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<Tab>('summaries');
+  const [activeTab, setActiveTab] = useState<Tab>('approved');
+  const initialTabSetRef = useRef(false);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -56,14 +58,22 @@ export default function MemoriesPage() {
   // Conflict detection and resolution state
   const [conflictCheckResults, setConflictCheckResults] = useState<Record<string, ConflictCheckResponse>>({});
   const [checkingConflictFor, setCheckingConflictFor] = useState<Record<string, boolean>>({});
-  const [confirmReplaceModal, setConfirmReplaceModal] = useState<{
-    proposedMemory: Memory;
-    conflictItem: ConflictItem;
-  } | null>(null);
-  const [approvedViewMode, setApprovedViewMode] = useState<'active' | 'superseded'>('active');
+  const [archiveMode, setArchiveMode] = useState<'replaced' | 'declined'>('replaced');
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
-  // Manual creation form
+  // Unified Conflict Pop-Up Modal State
+  const [conflictModalData, setConflictModalData] = useState<{
+    isManualDraft: boolean;
+    memoryId?: string;
+    personId: string;
+    personName: string;
+    claim: string;
+    category: string;
+    conflicts: ConflictItem[];
+  } | null>(null);
+
+  // Add Memory Modal State
+  const [showAddModal, setShowAddModal] = useState(false);
   const [claim, setClaim] = useState('');
   const [personId, setPersonId] = useState('');
   const [category, setCategory] = useState('preference');
@@ -100,6 +110,12 @@ export default function MemoriesPage() {
       setMemories(m);
       setPeople(p);
       setSessions(s);
+      if (!initialTabSetRef.current) {
+        initialTabSetRef.current = true;
+        if (m.some((item) => item.status === 'proposed')) {
+          setActiveTab('review');
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load memories and summaries');
     } finally {
@@ -158,14 +174,14 @@ export default function MemoriesPage() {
         ? personIdOverride
         : (reviewPersonAssignments[memoryId] || null);
       await resolveMemoryConflict(memoryId, action, existingMemoryId, assignedPerson);
-      setConfirmReplaceModal(null);
+      setConflictModalData(null);
       const actionMsg =
         action === 'replace_existing'
-          ? 'Older fact superseded and updated fact verified.'
+          ? 'Updated! New memory is active and the older fact is archived in History.'
           : action === 'keep_both'
-          ? 'Both facts retained and verified.'
+          ? 'Both memories saved and active.'
           : action === 'reject_new'
-          ? 'Candidate memory rejected.'
+          ? 'New candidate declined and archived.'
           : 'Review deferred. Memory kept in queue.';
       setSuccessMsg(actionMsg);
       await loadData();
@@ -195,6 +211,8 @@ export default function MemoriesPage() {
   }, [memories, runConflictCheck]);
 
   const approved = memories.filter((m) => m.status === 'approved');
+  const activeApproved = approved.filter((m) => !m.superseded_by_memory_id);
+  const supersededApproved = approved.filter((m) => Boolean(m.superseded_by_memory_id));
   const proposed = memories.filter((m) => m.status === 'proposed');
   const rejected = memories.filter((m) => m.status === 'rejected');
   const completedSessions = sessions.filter((s) => Boolean(s.summary));
@@ -223,12 +241,36 @@ export default function MemoriesPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!claim.trim()) return;
+    const trimmed = claim.trim();
+    if (!trimmed) return;
     setBusy(true);
     setError('');
     try {
+      // Check for conflicts before saving when attributed to a person
+      if (personId) {
+        const conflictInfo = await checkMemoryConflict({
+          person_id: personId,
+          claim: trimmed,
+          category,
+        }).catch(() => null);
+
+        if (conflictInfo?.has_conflicts && conflictInfo.conflicts.length > 0) {
+          setShowAddModal(false);
+          setConflictModalData({
+            isManualDraft: true,
+            personId,
+            personName: personName(personId),
+            claim: trimmed,
+            category,
+            conflicts: conflictInfo.conflicts,
+          });
+          setBusy(false);
+          return;
+        }
+      }
+
       await createMemory({
-        claim,
+        claim: trimmed,
         person_id: personId || null,
         category,
         source_type: 'user_entered',
@@ -236,12 +278,105 @@ export default function MemoriesPage() {
       });
       setClaim('');
       setPersonId('');
-      setSuccessMsg('Memory successfully saved to your approved shelf.');
+      setShowAddModal(false);
+      setSuccessMsg('Memory saved to your Saved Memories shelf.');
+      setActiveTab('approved');
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save memory');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleConflictModalReplace = async (existingMemoryId: string) => {
+    if (!conflictModalData) return;
+    setResolvingId(conflictModalData.memoryId || 'manual-draft');
+    setError('');
+    try {
+      if (conflictModalData.isManualDraft) {
+        const created = await createMemory({
+          claim: conflictModalData.claim,
+          person_id: conflictModalData.personId || null,
+          category: conflictModalData.category,
+          source_type: 'user_entered',
+          status: 'proposed',
+        });
+        await resolveMemoryConflict(
+          created.id,
+          'replace_existing',
+          existingMemoryId,
+          conflictModalData.personId || null,
+        );
+        setClaim('');
+        setPersonId('');
+        setConflictModalData(null);
+        setSuccessMsg('Updated! New memory is active and the older fact is archived in History.');
+        setActiveTab('approved');
+        await loadData();
+      } else if (conflictModalData.memoryId) {
+        await handleResolveConflict(
+          conflictModalData.memoryId,
+          'replace_existing',
+          existingMemoryId,
+          conflictModalData.personId || null,
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to replace older memory');
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const handleConflictModalKeepBoth = async () => {
+    if (!conflictModalData) return;
+    setResolvingId(conflictModalData.memoryId || 'manual-draft');
+    setError('');
+    try {
+      if (conflictModalData.isManualDraft) {
+        await createMemory({
+          claim: conflictModalData.claim,
+          person_id: conflictModalData.personId || null,
+          category: conflictModalData.category,
+          source_type: 'user_entered',
+          status: 'approved',
+        });
+        setClaim('');
+        setPersonId('');
+        setConflictModalData(null);
+        setSuccessMsg('Both memories saved as active.');
+        setActiveTab('approved');
+        await loadData();
+      } else if (conflictModalData.memoryId) {
+        await handleResolveConflict(
+          conflictModalData.memoryId,
+          'keep_both',
+          undefined,
+          conflictModalData.personId || null,
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save memory');
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const handleConflictModalRejectOrCancel = async () => {
+    if (!conflictModalData) return;
+    if (conflictModalData.isManualDraft) {
+      setConflictModalData(null);
+      setShowAddModal(true);
+      return;
+    }
+    if (conflictModalData.memoryId) {
+      await handleResolveConflict(
+        conflictModalData.memoryId,
+        'reject_new',
+        undefined,
+        conflictModalData.personId || null,
+      );
     }
   };
 
@@ -264,8 +399,16 @@ export default function MemoriesPage() {
             // ignore
           }
         }
-        if (conflictInfo?.has_conflicts) {
-          setError('A potential contradiction or update was detected for this person. Please review the conflict options below before approving.');
+        if (conflictInfo?.has_conflicts && conflictInfo.conflicts.length > 0) {
+          setConflictModalData({
+            isManualDraft: false,
+            memoryId: memory.id,
+            personId: selectedPersonId,
+            personName: personName(selectedPersonId),
+            claim: memory.claim,
+            category: memory.category,
+            conflicts: conflictInfo.conflicts,
+          });
           return;
         }
       }
@@ -276,8 +419,8 @@ export default function MemoriesPage() {
       });
       setSuccessMsg(
         newStatus === 'approved'
-          ? 'Fact approved and verified.'
-          : 'Candidate rejected and archived.'
+          ? 'Fact approved and moved to Saved Memories.'
+          : 'Candidate declined and moved to History.'
       );
       await loadData();
     } catch (err) {
@@ -307,7 +450,7 @@ export default function MemoriesPage() {
           category: editCategory,
         }).catch(() => null);
 
-        if (conflictInfo?.has_conflicts) {
+        if (conflictInfo?.has_conflicts && conflictInfo.conflicts.length > 0) {
           await updateMemory(editingMemory.id, {
             claim: trimmedClaim,
             category: editCategory,
@@ -316,8 +459,16 @@ export default function MemoriesPage() {
           });
           setConflictCheckResults((prev) => ({ ...prev, [editingMemory.id]: conflictInfo }));
           setEditingMemory(null);
-          setError('Edits saved, but a potential conflict with an existing fact was detected. Please resolve it below before approving.');
           await loadData();
+          setConflictModalData({
+            isManualDraft: false,
+            memoryId: editingMemory.id,
+            personId: targetPid,
+            personName: personName(targetPid),
+            claim: trimmedClaim,
+            category: editCategory,
+            conflicts: conflictInfo.conflicts,
+          });
           return;
         }
       }
@@ -424,16 +575,23 @@ export default function MemoriesPage() {
     >
       <div className="page-toolbar">
         <div>
-          <h2>Memory Shelf & Summaries</h2>
+          <h2>Memories & Summaries</h2>
           <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            Conversation summaries and verified facts.
-            <InfoTooltip content="Candidate facts are extracted with verbatim quotes and speaker attributions from sessions. Only approved facts surface during live conversations." />
+            Review extracted details, save verified facts, and browse history.
+            <InfoTooltip content="Active memories appear during live conversations. If a new detail conflicts with an existing memory, RecallBridge lets you safely update it without losing history." />
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span className="mode-pill">
-            <span className="status-dot ok" /> {approved.length} approved · {completedSessions.length} summaries
+            <span className="status-dot ok" /> {activeApproved.length} saved · {completedSessions.length} summaries
           </span>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => setShowAddModal(true)}
+          >
+            <Icon name="plus" size={16} /> Add Memory
+          </button>
         </div>
       </div>
 
@@ -577,31 +735,6 @@ export default function MemoriesPage() {
       >
         <button
           type="button"
-          onClick={() => setActiveTab('summaries')}
-          style={{
-            border: 'none',
-            background: activeTab === 'summaries' ? 'var(--primary-surface)' : 'transparent',
-            color: activeTab === 'summaries' ? 'var(--primary)' : 'var(--text-secondary)',
-            fontWeight: activeTab === 'summaries' ? 700 : 500,
-            padding: '8px 16px',
-            borderRadius: 'var(--radius-md)',
-            fontSize: 13,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            transition: 'all 0.16s ease',
-            borderBottom: activeTab === 'summaries' ? '2px solid var(--primary)' : '2px solid transparent',
-          }}
-        >
-          <Icon name="clock" size={15} /> Conversation Summaries
-          <span style={{ fontSize: 11, background: activeTab === 'summaries' ? 'var(--surface)' : 'var(--surface-subtle)', borderRadius: 'var(--radius-full)', padding: '2px 8px', color: activeTab === 'summaries' ? 'var(--primary)' : 'var(--text-muted)', fontWeight: 700 }}>
-            {completedSessions.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => setActiveTab('review')}
           style={{
             border: 'none',
@@ -646,20 +779,20 @@ export default function MemoriesPage() {
             borderBottom: activeTab === 'approved' ? '2px solid var(--primary)' : '2px solid transparent',
           }}
         >
-          <Icon name="memory" size={15} /> Approved Facts
+          <Icon name="memory" size={15} /> Saved Memories
           <span style={{ fontSize: 11, background: activeTab === 'approved' ? 'var(--surface)' : 'var(--surface-subtle)', borderRadius: 'var(--radius-full)', padding: '2px 8px', color: activeTab === 'approved' ? 'var(--primary)' : 'var(--text-muted)', fontWeight: 700 }}>
-            {approved.length}
+            {activeApproved.length}
           </span>
         </button>
 
         <button
           type="button"
-          onClick={() => setActiveTab('rejected')}
+          onClick={() => setActiveTab('archive')}
           style={{
             border: 'none',
-            background: activeTab === 'rejected' ? 'var(--primary-surface)' : 'transparent',
-            color: activeTab === 'rejected' ? 'var(--primary)' : 'var(--text-secondary)',
-            fontWeight: activeTab === 'rejected' ? 700 : 500,
+            background: activeTab === 'archive' ? 'var(--primary-surface)' : 'transparent',
+            color: activeTab === 'archive' ? 'var(--primary)' : 'var(--text-secondary)',
+            fontWeight: activeTab === 'archive' ? 700 : 500,
             padding: '8px 16px',
             borderRadius: 'var(--radius-md)',
             fontSize: 13,
@@ -668,18 +801,43 @@ export default function MemoriesPage() {
             alignItems: 'center',
             gap: 8,
             transition: 'all 0.16s ease',
-            borderBottom: activeTab === 'rejected' ? '2px solid var(--primary)' : '2px solid transparent',
+            borderBottom: activeTab === 'archive' ? '2px solid var(--primary)' : '2px solid transparent',
           }}
         >
-          Rejected History
+          <Icon name="shield" size={15} /> History & Archive
           <span style={{ fontSize: 11, background: 'var(--surface-subtle)', borderRadius: 'var(--radius-full)', padding: '2px 8px', color: 'var(--text-muted)', fontWeight: 650 }}>
-            {rejected.length}
+            {supersededApproved.length + rejected.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('summaries')}
+          style={{
+            border: 'none',
+            background: activeTab === 'summaries' ? 'var(--primary-surface)' : 'transparent',
+            color: activeTab === 'summaries' ? 'var(--primary)' : 'var(--text-secondary)',
+            fontWeight: activeTab === 'summaries' ? 700 : 500,
+            padding: '8px 16px',
+            borderRadius: 'var(--radius-md)',
+            fontSize: 13,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            transition: 'all 0.16s ease',
+            borderBottom: activeTab === 'summaries' ? '2px solid var(--primary)' : '2px solid transparent',
+          }}
+        >
+          <Icon name="clock" size={15} /> Session Summaries
+          <span style={{ fontSize: 11, background: activeTab === 'summaries' ? 'var(--surface)' : 'var(--surface-subtle)', borderRadius: 'var(--radius-full)', padding: '2px 8px', color: activeTab === 'summaries' ? 'var(--primary)' : 'var(--text-muted)', fontWeight: 700 }}>
+            {completedSessions.length}
           </span>
         </button>
       </div>
 
       {/* Filter toolbar */}
-      {(activeTab === 'summaries' || activeTab === 'approved') && (
+      {(activeTab === 'summaries' || activeTab === 'approved' || activeTab === 'archive') && (
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 500 }}>Filter by:</span>
           <select
@@ -694,7 +852,7 @@ export default function MemoriesPage() {
               </option>
             ))}
           </select>
-          {activeTab === 'approved' && (
+          {(activeTab === 'approved' || activeTab === 'archive') && (
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
@@ -1098,43 +1256,47 @@ export default function MemoriesPage() {
                             </div>
                           </div>
 
-                          {/* 4 Explicit Resolution Actions */}
+                          {/* Resolution Actions */}
                           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                             <button
                               type="button"
                               className="primary-button"
-                              style={{ fontSize: 12, padding: '6px 12px', minHeight: 30 }}
+                              style={{ fontSize: 12, padding: '6px 14px', minHeight: 32 }}
                               disabled={resolvingId === m.id}
-                              onClick={() => setConfirmReplaceModal({ proposedMemory: m, conflictItem: conflict })}
+                              onClick={() => {
+                                const targetPid = reviewPersonAssignments[m.id] !== undefined
+                                  ? reviewPersonAssignments[m.id]
+                                  : (m.person_id || '');
+                                setConflictModalData({
+                                  isManualDraft: false,
+                                  memoryId: m.id,
+                                  personId: targetPid,
+                                  personName: personName(targetPid),
+                                  claim: m.claim,
+                                  category: m.category,
+                                  conflicts: conflictData.conflicts,
+                                });
+                              }}
                             >
-                              🔄 Replace Older Fact
+                              Resolve Conflict…
                             </button>
                             <button
                               type="button"
                               className="outline-button"
-                              style={{ fontSize: 12, padding: '6px 12px', minHeight: 30 }}
+                              style={{ fontSize: 12, padding: '6px 12px', minHeight: 32 }}
                               disabled={resolvingId === m.id}
                               onClick={() => handleResolveConflict(m.id, 'keep_both')}
                             >
-                              🤝 Keep Both Facts
+                              Keep Both Facts
                             </button>
                             <button
                               type="button"
                               className="reject-button"
-                              style={{ fontSize: 12, padding: '6px 12px', minHeight: 30 }}
+                              style={{ fontSize: 12, padding: '6px 12px', minHeight: 32 }}
                               disabled={resolvingId === m.id}
                               onClick={() => handleResolveConflict(m.id, 'reject_new')}
                             >
-                              ✕ Reject New Candidate
-                            </button>
-                            <button
-                              type="button"
-                              className="text-button"
-                              style={{ fontSize: 12, padding: '6px 12px', minHeight: 30 }}
-                              disabled={resolvingId === m.id}
-                              onClick={() => handleResolveConflict(m.id, 'defer_review')}
-                            >
-                              ⏱ Defer Review
+                              Decline New
                             </button>
                           </div>
                         </div>
@@ -1146,11 +1308,9 @@ export default function MemoriesPage() {
                     <button
                       type="button"
                       className="approve-button"
-                      disabled={Boolean(conflictData?.has_conflicts)}
-                      title={conflictData?.has_conflicts ? 'Please choose a resolution option above' : undefined}
                       onClick={() => void handleChangeStatus(m, 'approved')}
                     >
-                      <Icon name="check" size={15} /> Approve fact
+                      <Icon name="check" size={15} /> {conflictData?.has_conflicts ? 'Review Conflict & Approve' : 'Approve fact'}
                     </button>
                     <button
                       type="button"
@@ -1165,7 +1325,7 @@ export default function MemoriesPage() {
                       className="reject-button"
                       onClick={() => void handleChangeStatus(m, 'rejected')}
                     >
-                      Reject
+                      Decline
                     </button>
                   </div>
                 </article>
@@ -1185,60 +1345,11 @@ export default function MemoriesPage() {
         </div>
       )}
 
-      {/* TAB 3: APPROVED MEMORIES */}
+      {/* TAB 3: SAVED MEMORIES (Active Only) */}
       {activeTab === 'approved' && (
         <div>
-          {/* Sub-view toggle for active vs superseded */}
-          <div style={{ display: 'flex', gap: 10, marginBottom: 18 }}>
-            <button
-              type="button"
-              onClick={() => {
-                setApprovedViewMode('active');
-                setSelectedMemoryIds(new Set());
-              }}
-              style={{
-                padding: '8px 16px',
-                borderRadius: 'var(--radius-full)',
-                fontSize: 13,
-                fontWeight: 600,
-                border: '1px solid',
-                borderColor: approvedViewMode === 'active' ? 'var(--primary)' : 'var(--line)',
-                background: approvedViewMode === 'active' ? 'var(--primary)' : 'var(--surface-subtle)',
-                color: approvedViewMode === 'active' ? '#ffffff' : 'var(--text-secondary)',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              Active Verified Facts ({filteredApproved.filter((m) => !m.superseded_by_memory_id).length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setApprovedViewMode('superseded');
-                setSelectedMemoryIds(new Set());
-              }}
-              style={{
-                padding: '8px 16px',
-                borderRadius: 'var(--radius-full)',
-                fontSize: 13,
-                fontWeight: 600,
-                border: '1px solid',
-                borderColor: approvedViewMode === 'superseded' ? 'var(--primary)' : 'var(--line)',
-                background: approvedViewMode === 'superseded' ? 'var(--primary)' : 'var(--surface-subtle)',
-                color: approvedViewMode === 'superseded' ? '#ffffff' : 'var(--text-secondary)',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              Superseded Facts & History ({filteredApproved.filter((m) => Boolean(m.superseded_by_memory_id)).length})
-            </button>
-          </div>
-
-          {/* Bulk Action Bar for Approved/Superseded */}
           {(() => {
-            const currentSublist = filteredApproved.filter((m) =>
-              approvedViewMode === 'active' ? !m.superseded_by_memory_id : Boolean(m.superseded_by_memory_id)
-            );
+            const currentSublist = filteredApproved.filter((m) => !m.superseded_by_memory_id);
             if (currentSublist.length === 0) return null;
             const selectedCount = currentSublist.filter((m) => selectedMemoryIds.has(m.id)).length;
 
@@ -1300,7 +1411,7 @@ export default function MemoriesPage() {
                             isAll: false,
                             count: selectedCount,
                             statusFilter: 'approved',
-                            tabLabel: `${approvedViewMode === 'active' ? 'active verified' : 'superseded'} facts`,
+                            tabLabel: 'saved memories',
                           })
                         }
                         style={{
@@ -1330,13 +1441,13 @@ export default function MemoriesPage() {
                         isAll: true,
                         count: currentSublist.length,
                         statusFilter: 'approved',
-                        tabLabel: `all ${approvedViewMode === 'active' ? 'active verified' : 'superseded'} facts`,
+                        tabLabel: 'all saved memories',
                       })
                     }
                     className="subtle-danger"
                     style={{ fontSize: 12, cursor: 'pointer', padding: '6px 12px' }}
                   >
-                    Delete all {approvedViewMode === 'active' ? 'approved' : 'superseded'}…
+                    Delete all saved…
                   </button>
                 </div>
               </div>
@@ -1345,7 +1456,7 @@ export default function MemoriesPage() {
 
           <div className="memory-grid">
             {filteredApproved
-              .filter((m) => (approvedViewMode === 'active' ? !m.superseded_by_memory_id : Boolean(m.superseded_by_memory_id)))
+              .filter((m) => !m.superseded_by_memory_id)
               .map((m, i) => (
                 <MemoryCard
                   key={m.id}
@@ -1361,316 +1472,373 @@ export default function MemoriesPage() {
               ))}
           </div>
 
-          {!filteredApproved.filter((m) => (approvedViewMode === 'active' ? !m.superseded_by_memory_id : Boolean(m.superseded_by_memory_id))).length && !loading && (
-            <div className="quiet-empty" style={{ textAlign: 'center', padding: '40px 24px', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 'var(--radius-lg)' }}>
-              <strong style={{ fontSize: 14, color: 'var(--text-primary)' }}>
-                {approvedViewMode === 'active' ? 'No active approved memories found.' : 'No superseded memories in historical archive.'}
+          {!filteredApproved.filter((m) => !m.superseded_by_memory_id).length && !loading && (
+            <div className="quiet-empty" style={{ textAlign: 'center', padding: '44px 24px', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 'var(--radius-lg)' }}>
+              <div className="empty-icon" style={{ margin: '0 auto 12px' }}>
+                <Icon name="memory" size={20} />
+              </div>
+              <strong style={{ fontSize: 14.5, color: 'var(--text-primary)' }}>
+                No saved memories match your filter.
               </strong>
-              <p style={{ margin: '8px auto', maxWidth: 400, fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                {approvedViewMode === 'active'
-                  ? 'Save a verified memory manually below or approve proposed memories to build your private context shelf.'
-                  : 'When newer information replaces an older approved fact, the older fact is safely preserved here for historical provenance.'}
+              <p style={{ margin: '8px auto 18px', maxWidth: 380, fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                Add a detail manually or approve extracted facts from your live sessions to see them here.
               </p>
-            </div>
-          )}
-
-          {/* Add Direct Verified Memory */}
-          <form className="add-memory-form" onSubmit={handleCreate} style={{ marginTop: 32 }}>
-            <div>
-              <h3>Save a verified memory</h3>
-              <p>
-                Manually record a detail you want to remember with absolute certainty.
-              </p>
-            </div>
-            <textarea
-              required
-              maxLength={500}
-              value={claim}
-              onChange={(e) => setClaim(e.target.value)}
-              placeholder="e.g. Loves cardamom in her masala chai, birthday is November 14th…"
-            />
-            <div className="form-row">
-              <select
-                aria-label="Person"
-                value={personId}
-                onChange={(e) => setPersonId(e.target.value)}
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => setShowAddModal(true)}
               >
-                <option value="">Personal note (no person)</option>
-                {people.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.display_name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              >
-                <option value="preference">Preference</option>
-                <option value="relationship">Relationship</option>
-                <option value="important_event">Important event</option>
-                <option value="routine">Routine</option>
-                <option value="other">Other</option>
-              </select>
-              <button type="submit" disabled={busy} className="primary-button">
-                {busy ? 'Saving…' : 'Save approved memory'}
+                <Icon name="plus" size={16} /> Add a memory
               </button>
             </div>
-          </form>
+          )}
         </div>
       )}
 
-      {/* TAB 4: REJECTED HISTORY */}
-      {activeTab === 'rejected' && (
+      {/* TAB 4: HISTORY & ARCHIVE (Replaced Facts + Declined Facts) */}
+      {activeTab === 'archive' && (
         <div>
-          <div style={{ marginBottom: 16 }}>
-            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
-              These proposed candidate facts were rejected by you during review. They are never surfaced in conversation context.
-            </p>
-          </div>
-
-          {/* Bulk Action Bar for Rejected */}
-          {rejected.length > 0 && (
-            <div
+          <div style={{ display: 'flex', gap: 10, marginBottom: 18, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setArchiveMode('replaced');
+                setSelectedMemoryIds(new Set());
+              }}
               style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                background: 'var(--surface)',
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius-md)',
-                padding: '10px 16px',
-                marginBottom: 18,
-                boxShadow: 'var(--shadow-xs)',
+                padding: '8px 16px',
+                borderRadius: 'var(--radius-full)',
+                fontSize: 13,
+                fontWeight: 600,
+                border: '1px solid',
+                borderColor: archiveMode === 'replaced' ? 'var(--primary)' : 'var(--line)',
+                background: archiveMode === 'replaced' ? 'var(--primary)' : 'var(--surface-subtle)',
+                color: archiveMode === 'replaced' ? '#ffffff' : 'var(--text-secondary)',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={rejected.length > 0 && rejected.every((m) => selectedMemoryIds.has(m.id))}
-                    onChange={() => handleSelectAllVisible(rejected)}
-                    style={{ width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }}
-                  />
-                  Select all visible ({rejected.length})
-                </label>
-                {selectedMemoryIds.size > 0 && (
-                  <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 700 }}>
-                    ({rejected.filter((m) => selectedMemoryIds.has(m.id)).length} selected)
-                  </span>
-                )}
-              </div>
+              Replaced Facts ({filteredApproved.filter((m) => Boolean(m.superseded_by_memory_id)).length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setArchiveMode('declined');
+                setSelectedMemoryIds(new Set());
+              }}
+              style={{
+                padding: '8px 16px',
+                borderRadius: 'var(--radius-full)',
+                fontSize: 13,
+                fontWeight: 600,
+                border: '1px solid',
+                borderColor: archiveMode === 'declined' ? 'var(--primary)' : 'var(--line)',
+                background: archiveMode === 'declined' ? 'var(--primary)' : 'var(--surface-subtle)',
+                color: archiveMode === 'declined' ? '#ffffff' : 'var(--text-secondary)',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              Declined Suggestions ({rejected.filter((m) => (!personFilter || m.person_id === personFilter) && (!categoryFilter || m.category === categoryFilter)).length})
+            </button>
+          </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                {rejected.some((m) => selectedMemoryIds.has(m.id)) && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleClearSelection}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: 'var(--text-muted)',
-                        fontSize: 12,
-                        cursor: 'pointer',
-                        padding: '6px 8px',
-                      }}
-                    >
-                      Clear selection
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBulkConfirmModal({
-                          open: true,
-                          isAll: false,
-                          count: rejected.filter((m) => selectedMemoryIds.has(m.id)).length,
-                          statusFilter: 'rejected',
-                          tabLabel: 'rejected history memories',
-                        })
-                      }
-                      style={{
-                        background: 'var(--danger-surface)',
-                        color: 'var(--danger)',
-                        border: '1px solid var(--danger-border)',
-                        borderRadius: 'var(--radius-sm)',
-                        padding: '6px 14px',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <Icon name="trash" size={14} />
-                      Delete Selected ({rejected.filter((m) => selectedMemoryIds.has(m.id)).length})
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setBulkConfirmModal({
-                      open: true,
-                      isAll: true,
-                      count: rejected.length,
-                      statusFilter: 'rejected',
-                      tabLabel: 'all rejected history',
-                    })
-                  }
-                  className="subtle-danger"
-                  style={{ fontSize: 12, cursor: 'pointer', padding: '6px 12px' }}
-                >
-                  Clear all rejected history…
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gap: 12 }}>
-            {rejected.map((m) => (
-              <article
-                key={m.id}
-                style={{
-                  background: selectedMemoryIds.has(m.id) ? 'var(--primary-surface)' : 'var(--surface)',
-                  border: selectedMemoryIds.has(m.id) ? '2px solid var(--primary)' : '1px solid var(--line)',
-                  borderRadius: 'var(--radius-md)',
-                  padding: '14px 18px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 12,
-                  boxShadow: 'var(--shadow-xs)',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={selectedMemoryIds.has(m.id)}
-                    onChange={() => toggleSelectMemory(m.id)}
-                    style={{ cursor: 'pointer', width: 16, height: 16, accentColor: 'var(--primary)' }}
-                    title="Select for bulk action"
-                  />
-                  <div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 2 }}>
-                      {personName(m.person_id)} · {m.category}
+          {archiveMode === 'replaced' ? (
+            (() => {
+              const replacedList = filteredApproved.filter((m) => Boolean(m.superseded_by_memory_id));
+              return (
+                <>
+                  <div className="memory-grid">
+                    {replacedList.map((m, i) => {
+                      const newerFact = memories.find((x) => x.id === m.superseded_by_memory_id);
+                      return (
+                        <MemoryCard
+                          key={m.id}
+                          memory={m}
+                          name={m.person_name || personName(m.person_id)}
+                          tone={['peach', 'lilac', 'mint'][i % 3]}
+                          replacedByClaim={newerFact?.claim}
+                          onDelete={handleDelete}
+                        />
+                      );
+                    })}
+                  </div>
+                  {!replacedList.length && !loading && (
+                    <div className="quiet-empty" style={{ textAlign: 'center', padding: '40px 24px', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 'var(--radius-lg)' }}>
+                      <strong style={{ fontSize: 14, color: 'var(--text-primary)' }}>No replaced facts yet.</strong>
+                      <p style={{ margin: '8px auto', maxWidth: 400, fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                        Whenever a newer fact replaces an older one, the older version is safely preserved here so nothing is ever lost.
+                      </p>
                     </div>
-                    <strong style={{ fontSize: 13, color: 'var(--text-secondary)', textDecoration: 'line-through' }}>
-                      {m.claim}
-                    </strong>
-                    {m.evidence_quote && (
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, fontStyle: 'italic' }}>
-                        Evidence: &ldquo;{m.evidence_quote}&rdquo;
+                  )}
+                </>
+              );
+            })()
+          ) : (
+            (() => {
+              const filteredRejected = rejected.filter((m) => {
+                if (personFilter && m.person_id !== personFilter) return false;
+                if (categoryFilter && m.category !== categoryFilter) return false;
+                return true;
+              });
+              return (
+                <>
+                  {filteredRejected.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        background: 'var(--surface)',
+                        border: '1px solid var(--line)',
+                        borderRadius: 'var(--radius-md)',
+                        padding: '10px 16px',
+                        marginBottom: 18,
+                        boxShadow: 'var(--shadow-xs)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={filteredRejected.length > 0 && filteredRejected.every((m) => selectedMemoryIds.has(m.id))}
+                            onChange={() => handleSelectAllVisible(filteredRejected)}
+                            style={{ width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }}
+                          />
+                          Select all visible ({filteredRejected.length})
+                        </label>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        {filteredRejected.some((m) => selectedMemoryIds.has(m.id)) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBulkConfirmModal({
+                                open: true,
+                                isAll: false,
+                                count: filteredRejected.filter((m) => selectedMemoryIds.has(m.id)).length,
+                                statusFilter: 'rejected',
+                                tabLabel: 'declined memories',
+                              })
+                            }
+                            style={{
+                              background: 'var(--danger-surface)',
+                              color: 'var(--danger)',
+                              border: '1px solid var(--danger-border)',
+                              borderRadius: 'var(--radius-sm)',
+                              padding: '6px 14px',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                            }}
+                          >
+                            <Icon name="trash" size={14} />
+                            Delete Selected ({filteredRejected.filter((m) => selectedMemoryIds.has(m.id)).length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBulkConfirmModal({
+                              open: true,
+                              isAll: true,
+                              count: filteredRejected.length,
+                              statusFilter: 'rejected',
+                              tabLabel: 'all declined memories',
+                            })
+                          }
+                          className="subtle-danger"
+                          style={{ fontSize: 12, cursor: 'pointer', padding: '6px 12px' }}
+                        >
+                          Clear all declined…
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ display: 'grid', gap: 12 }}>
+                    {filteredRejected.map((m) => (
+                      <article
+                        key={m.id}
+                        style={{
+                          background: selectedMemoryIds.has(m.id) ? 'var(--primary-surface)' : 'var(--surface)',
+                          border: selectedMemoryIds.has(m.id) ? '2px solid var(--primary)' : '1px solid var(--line)',
+                          borderRadius: 'var(--radius-md)',
+                          padding: '14px 18px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 12,
+                          boxShadow: 'var(--shadow-xs)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          <input
+                            type="checkbox"
+                            checked={selectedMemoryIds.has(m.id)}
+                            onChange={() => toggleSelectMemory(m.id)}
+                            style={{ cursor: 'pointer', width: 16, height: 16, accentColor: 'var(--primary)' }}
+                            title="Select for bulk action"
+                          />
+                          <div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 2 }}>
+                              {personName(m.person_id)} · {m.category}
+                            </div>
+                            <strong style={{ fontSize: 13, color: 'var(--text-secondary)', textDecoration: 'line-through' }}>
+                              {m.claim}
+                            </strong>
+                            {m.evidence_quote && (
+                              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, fontStyle: 'italic' }}>
+                                Evidence: &ldquo;{m.evidence_quote}&rdquo;
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className="outline-button"
+                            style={{ fontSize: 12, padding: '5px 12px' }}
+                            onClick={() => void handleChangeStatus(m, 'approved')}
+                          >
+                            Restore & approve
+                          </button>
+                          <button
+                            type="button"
+                            className="subtle-danger"
+                            style={{ cursor: 'pointer', fontSize: 12, padding: '5px 10px' }}
+                            onClick={() => void handleDelete(m)}
+                          >
+                            Delete permanently
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+
+                    {!filteredRejected.length && (
+                      <div className="quiet-empty" style={{ fontSize: 13, color: 'var(--text-muted)', padding: 24, textAlign: 'center' }}>
+                        No declined suggestions in archive.
                       </div>
                     )}
                   </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    className="outline-button"
-                    style={{ fontSize: 12, padding: '5px 12px' }}
-                    onClick={() => void handleChangeStatus(m, 'approved')}
-                  >
-                    Restore & approve
-                  </button>
-                  <button
-                    type="button"
-                    className="subtle-danger"
-                    style={{ cursor: 'pointer', fontSize: 12, padding: '5px 10px' }}
-                    onClick={() => void handleDelete(m)}
-                  >
-                    Delete permanently
-                  </button>
-                </div>
-              </article>
-            ))}
-
-            {!rejected.length && (
-              <div className="quiet-empty" style={{ fontSize: 13, color: 'var(--text-muted)', padding: 24, textAlign: 'center' }}>
-                No rejected memories in history.
-              </div>
-            )}
-          </div>
+                </>
+              );
+            })()
+          )}
         </div>
       )}
 
-      {/* CONFIRM REPLACE MODAL */}
-      {confirmReplaceModal && (
+      {/* ADD MEMORY MODAL */}
+      {showAddModal && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="modal" style={{ maxWidth: 520 }}>
+          <div className="modal" style={{ maxWidth: 540 }}>
             <button
               type="button"
               className="modal-close"
-              onClick={() => setConfirmReplaceModal(null)}
+              onClick={() => setShowAddModal(false)}
               aria-label="Close dialog"
             >
               ×
             </button>
             <div className="modal-mark">
-              <Icon name="spark" size={20} />
+              <Icon name="plus" size={20} />
             </div>
-            <h2>Confirm Fact Replacement</h2>
+            <h2>Add a New Memory</h2>
             <p className="modal-description">
-              You are about to replace an existing approved fact with newer information:
+              Save an important detail about someone. RecallBridge automatically checks for conflicts with existing memories.
             </p>
 
-            <div style={{ background: 'var(--danger-surface)', border: '1px solid var(--danger-border)', borderRadius: 'var(--radius-sm)', padding: 12, margin: '14px 0' }}>
-              <div style={{ fontSize: 11, color: 'var(--danger)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                Older Fact to Supersede:
-              </div>
-              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>
-                &ldquo;{confirmReplaceModal.conflictItem.existing_claim}&rdquo;
-              </div>
-            </div>
-
-            <div style={{ background: 'var(--success-surface)', border: '1px solid var(--success-border)', borderRadius: 'var(--radius-sm)', padding: 12, margin: '14px 0' }}>
-              <div style={{ fontSize: 11, color: 'var(--success)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                New Replacement Fact:
-              </div>
-              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>
-                &ldquo;{confirmReplaceModal.proposedMemory.claim}&rdquo;
-              </div>
-            </div>
-
-            <p style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5, margin: '14px 0' }}>
-              <strong>Privacy & Provenance Guarantee:</strong> The older fact will <em>not</em> be deleted. It will remain preserved in the person&apos;s historical memory archive, but will no longer be retrieved during live face recognition.
-            </p>
-
-            <div className="modal-actions" style={{ marginTop: 20 }}>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => setConfirmReplaceModal(null)}
+            <form onSubmit={handleCreate}>
+              <label htmlFor="add-mem-person">Who is this about?</label>
+              <select
+                id="add-mem-person"
+                value={personId}
+                onChange={(e) => setPersonId(e.target.value)}
               >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="primary-button"
-                disabled={Boolean(resolvingId)}
-                onClick={() => {
-                  const assigned = reviewPersonAssignments[confirmReplaceModal.proposedMemory.id] || confirmReplaceModal.proposedMemory.person_id;
-                  void handleResolveConflict(
-                    confirmReplaceModal.proposedMemory.id,
-                    'replace_existing',
-                    confirmReplaceModal.conflictItem.existing_memory_id,
-                    assigned,
-                  );
-                }}
-              >
-                {resolvingId ? 'Replacing…' : 'Confirm & Supersede Fact'}
-              </button>
-            </div>
+                <option value="">Personal note (not linked to a contact)</option>
+                {people.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.display_name} {p.relationship ? `(${p.relationship})` : ''}
+                  </option>
+                ))}
+              </select>
+
+              <label htmlFor="add-mem-claim" style={{ marginTop: 14 }}>
+                What should RecallBridge remember?
+              </label>
+              <textarea
+                id="add-mem-claim"
+                required
+                maxLength={500}
+                rows={3}
+                value={claim}
+                onChange={(e) => setClaim(e.target.value)}
+                placeholder="e.g. Moved to Bengaluru last month, or prefers green tea without sugar…"
+                style={{ resize: 'vertical' }}
+              />
+              <div style={{ textAlign: 'right', fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                {claim.length}/500
+              </div>
+
+              <label style={{ marginTop: 8 }}>Category</label>
+              <div className="category-chips">
+                {[
+                  { id: 'preference', label: 'Preference' },
+                  { id: 'relationship', label: 'Relationship' },
+                  { id: 'important_event', label: 'Important event' },
+                  { id: 'routine', label: 'Routine' },
+                  { id: 'other', label: 'Other' },
+                ].map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className={`category-chip ${category === cat.id ? 'active' : ''}`}
+                    onClick={() => setCategory(cat.id)}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="modal-actions" style={{ marginTop: 22 }}>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setShowAddModal(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={busy || !claim.trim()} className="primary-button">
+                  {busy ? 'Checking & Saving…' : 'Save Memory'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
+
+      {/* UNIFIED CONFLICT RESOLUTION POP-UP MODAL */}
+      <ConflictModal
+        open={Boolean(conflictModalData)}
+        personName={conflictModalData?.personName || ''}
+        newClaim={conflictModalData?.claim || ''}
+        newCategory={conflictModalData?.category || 'other'}
+        conflicts={conflictModalData?.conflicts || []}
+        busy={Boolean(resolvingId)}
+        isManualDraft={conflictModalData?.isManualDraft}
+        onReplaceOld={(existingId) => void handleConflictModalReplace(existingId)}
+        onKeepBoth={() => void handleConflictModalKeepBoth()}
+        onRejectOrCancel={() => void handleConflictModalRejectOrCancel()}
+        onClose={() => setConflictModalData(null)}
+      />
 
       {/* EDIT MODAL */}
       {editingMemory && (

@@ -17,10 +17,12 @@ import {
   resolveMemoryConflict,
   type Memory,
   type ConflictCheckResponse,
+  type ConflictItem,
 } from '@/lib/api';
 import { useFaceRecognition, type FaceMatchResult, type DetectedFace } from '@/lib/faceRecognition';
 import Icon from '@/components/Icons';
 import InfoTooltip from '@/components/InfoTooltip';
+import ConflictModal from '@/components/ConflictModal';
 import AudioWaveform from '@/components/AudioWaveform';
 import AuthGate from '@/components/AuthGate';
 
@@ -82,6 +84,14 @@ export default function AssistantPage() {
   const [assignedPeople, setAssignedPeople] = useState<Record<string, string>>({});
   const [conflictResults, setConflictResults] = useState<Record<string, ConflictCheckResponse>>({});
   const [resolvingConflictId, setResolvingConflictId] = useState<string | null>(null);
+  const [activeConflictModal, setActiveConflictModal] = useState<{
+    memoryId: string;
+    personId: string;
+    personName: string;
+    claim: string;
+    category: string;
+    conflicts: ConflictItem[];
+  } | null>(null);
   const [speakerMappings, setSpeakerMappings] = useState<Record<string, string | null>>({});
   const [updatingMappings, setUpdatingMappings] = useState(false);
   const [optInSaveTranscript, setOptInSaveTranscript] = useState<boolean>(false);
@@ -389,22 +399,30 @@ export default function AssistantPage() {
       }
       setSpeakerMappings(initialMappings);
 
-      // Pre-fill assignedPeople for candidate memories based on speaker mapping
+      // Pre-fill assignedPeople for candidate memories based on speaker mapping, mentioned name, or active camera participant
       const initialAssigned: Record<string, string> = {};
       for (const m of data.proposed_memories || []) {
         if (m.person_id) {
           initialAssigned[m.id] = m.person_id;
         } else if (m.speaker_id && initialMappings[m.speaker_id]) {
           initialAssigned[m.id] = initialMappings[m.speaker_id]!;
+        } else if (m.person_name_mentioned) {
+          const mentionedLower = m.person_name_mentioned.toLowerCase();
+          const matched = faceTemplates.find(
+            (p) => p.display_name.toLowerCase() === mentionedLower
+          );
+          if (matched) initialAssigned[m.id] = matched.person_id;
+        } else if (participants.length === 1) {
+          initialAssigned[m.id] = participants[0];
         }
       }
       setAssignedPeople(initialAssigned);
       setConflictResults({});
 
-      // Pre-fetch conflict details for any flagged candidate memories
+      // Proactively check conflicts for all proposed memories with an assigned person
       for (const m of data.proposed_memories || []) {
         const pid = initialAssigned[m.id];
-        if (pid && m.conflict_status === 'potential') {
+        if (pid) {
           checkMemoryConflict({ proposed_memory_id: m.id, person_id: pid })
             .then((res) => setConflictResults((prev) => ({ ...prev, [m.id]: res })))
             .catch(() => {});
@@ -452,6 +470,14 @@ export default function AssistantPage() {
             speaker_mappings: updated,
             proposed_memories: res.updated_memories,
           });
+          for (const m of res.updated_memories) {
+            const targetPid = m.person_id || (m.speaker_id ? updated[m.speaker_id] : null);
+            if (targetPid) {
+              checkMemoryConflict({ proposed_memory_id: m.id, person_id: targetPid })
+                .then((cr) => setConflictResults((prev) => ({ ...prev, [m.id]: cr })))
+                .catch(() => {});
+            }
+          }
         }
       } catch (err) {
         console.error('Could not update speaker mapping on server:', err);
@@ -459,6 +485,14 @@ export default function AssistantPage() {
         setUpdatingMappings(false);
       }
     }
+  }
+
+  async function refreshActiveSidebarContext() {
+    if (!contextPersonId) return;
+    try {
+      const ctx: any = await fetchPersonContext(contextPersonId);
+      setContextMemories(ctx.facts || []);
+    } catch {}
   }
 
   async function handleAssignPersonPostSession(memoryId: string, personId: string) {
@@ -501,10 +535,12 @@ export default function AssistantPage() {
         delete next[memoryId];
         return next;
       });
+      setActiveConflictModal(null);
       setReviewedMemories((prev) => ({
         ...prev,
         [memoryId]: action === 'reject_new' ? 'rejected' : 'approved',
       }));
+      await refreshActiveSidebarContext();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to resolve memory conflict');
     } finally {
@@ -512,7 +548,20 @@ export default function AssistantPage() {
     }
   }
 
-  async function handleReviewMemory(memoryId: string, action: 'approved' | 'rejected') {
+  function openPostSessionConflictPopup(m: any, personId: string, conflicts: ConflictItem[]) {
+    const pName = faceTemplates.find((p) => p.person_id === personId)?.display_name || 'this contact';
+    setActiveConflictModal({
+      memoryId: m.id,
+      personId,
+      personName: pName,
+      claim: m.claim,
+      category: m.category,
+      conflicts,
+    });
+  }
+
+  async function handleReviewMemory(memory: any, action: 'approved' | 'rejected') {
+    const memoryId = memory.id;
     try {
       const selectedPersonId = assignedPeople[memoryId] !== undefined ? assignedPeople[memoryId] : null;
       if (action === 'approved' && selectedPersonId) {
@@ -524,8 +573,9 @@ export default function AssistantPage() {
           });
           setConflictResults((prev) => ({ ...prev, [memoryId]: conflictInfo }));
         }
-        if (conflictInfo?.has_conflicts) {
-          return; // Inline conflict resolution box will render so user can choose Replace / Keep Both / Reject
+        if (conflictInfo?.has_conflicts && conflictInfo.conflicts.length > 0) {
+          openPostSessionConflictPopup(memory, selectedPersonId, conflictInfo.conflicts);
+          return;
         }
       }
       await updateMemory(memoryId, {
@@ -533,6 +583,7 @@ export default function AssistantPage() {
         person_id: action === 'approved' ? selectedPersonId : null,
       });
       setReviewedMemories((prev) => ({ ...prev, [memoryId]: action }));
+      await refreshActiveSidebarContext();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update memory status');
     }
@@ -1623,61 +1674,40 @@ export default function AssistantPage() {
                           </span>
                         </div>
 
-                        {/* Conflict Status Alert & Inline Resolution */}
+                        {/* Conflict Status Alert & Pop-Up Trigger */}
                         {status !== 'approved' && status !== 'rejected' && conflictResults[m.id]?.has_conflicts ? (
                           <div
                             style={{
                               marginTop: 10,
-                              padding: 12,
+                              padding: '10px 12px',
                               background: 'var(--butter)',
                               border: '1px solid var(--butter-border)',
                               borderRadius: 'var(--radius-sm)',
                               fontSize: 12,
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: 10,
                             }}
                           >
-                            <div style={{ fontWeight: 700, color: 'var(--butter-text)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <span>⚠️</span>
-                              <span>Potential Fact Conflict Detected</span>
+                            <div style={{ color: 'var(--butter-text)' }}>
+                              <strong>⚠️ Update or Conflict Detected:</strong>{' '}
+                              <span>
+                                Conflicts with &ldquo;{conflictResults[m.id].conflicts[0]?.existing_claim}&rdquo;
+                              </span>
                             </div>
-                            {conflictResults[m.id].conflicts.map((conflict, cIdx) => (
-                              <div key={cIdx} style={{ background: 'var(--surface)', padding: 10, borderRadius: 'var(--radius-sm)', border: '1px solid var(--line)', marginTop: 6 }}>
-                                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: conflict.relationship === 'contradiction' ? 'var(--danger)' : 'var(--info)', marginBottom: 4 }}>
-                                  {conflict.relationship.replace('_', ' ')} · {Math.round(conflict.confidence * 100)}% confidence
-                                </div>
-                                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                                  Existing fact: <strong>&ldquo;{conflict.existing_claim}&rdquo;</strong>
-                                </div>
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                  <button
-                                    type="button"
-                                    className="primary-button"
-                                    style={{ fontSize: 11, padding: '4px 10px', minHeight: 26 }}
-                                    disabled={resolvingConflictId === m.id}
-                                    onClick={() => void handleResolvePostSessionConflict(m.id, 'replace_existing', conflict.existing_memory_id)}
-                                  >
-                                    🔄 Replace Older Fact
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="outline-button"
-                                    style={{ fontSize: 11, padding: '4px 10px', minHeight: 26 }}
-                                    disabled={resolvingConflictId === m.id}
-                                    onClick={() => void handleResolvePostSessionConflict(m.id, 'keep_both')}
-                                  >
-                                    🤝 Keep Both
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="reject-button"
-                                    style={{ fontSize: 11, padding: '4px 10px', minHeight: 26 }}
-                                    disabled={resolvingConflictId === m.id}
-                                    onClick={() => void handleResolvePostSessionConflict(m.id, 'reject_new')}
-                                  >
-                                    ✕ Reject New
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
+                            <button
+                              type="button"
+                              className="primary-button"
+                              style={{ fontSize: 11.5, padding: '5px 12px', minHeight: 28 }}
+                              onClick={() => {
+                                const pid = assignedPeople[m.id] || m.person_id || '';
+                                openPostSessionConflictPopup(m, pid, conflictResults[m.id].conflicts);
+                              }}
+                            >
+                              Resolve Conflict…
+                            </button>
                           </div>
                         ) : (
                           status !== 'approved' &&
@@ -1702,8 +1732,8 @@ export default function AssistantPage() {
                               <span>⚠</span>
                               <span>
                                 {m.conflict_type === 'contradiction'
-                                  ? 'Contradicts an existing verified memory for this person. Click Approve to review resolution options.'
-                                  : 'May supersede an older verified memory. Click Approve to review resolution options.'}
+                                  ? 'Contradicts an existing saved memory. Click Approve to resolve.'
+                                  : 'May update an existing memory. Click Approve to resolve.'}
                               </span>
                             </div>
                           )
@@ -1737,7 +1767,7 @@ export default function AssistantPage() {
                               </span>
                             ) : status === 'rejected' ? (
                               <span style={{ fontSize: 12, color: 'var(--danger)', fontWeight: 700 }}>
-                                ✗ Rejected
+                                ✗ Declined
                               </span>
                             ) : (
                               <>
@@ -1745,19 +1775,18 @@ export default function AssistantPage() {
                                   type="button"
                                   className="approve-button"
                                   style={{ padding: '6px 12px', fontSize: 12 }}
-                                  disabled={Boolean(conflictResults[m.id]?.has_conflicts)}
-                                  title={conflictResults[m.id]?.has_conflicts ? 'Choose a conflict resolution option above' : undefined}
-                                  onClick={() => void handleReviewMemory(m.id, 'approved')}
+                                  onClick={() => void handleReviewMemory(m, 'approved')}
                                 >
-                                  <Icon name="check" size={14} /> Approve
+                                  <Icon name="check" size={14} />{' '}
+                                  {conflictResults[m.id]?.has_conflicts ? 'Resolve & Approve' : 'Approve'}
                                 </button>
                                 <button
                                   type="button"
                                   className="reject-button"
                                   style={{ padding: '6px 12px', fontSize: 12 }}
-                                  onClick={() => void handleReviewMemory(m.id, 'rejected')}
+                                  onClick={() => void handleReviewMemory(m, 'rejected')}
                                 >
-                                  Reject
+                                  Decline
                                 </button>
                               </>
                             )}
@@ -1800,6 +1829,29 @@ export default function AssistantPage() {
           </div>
         </div>
       )}
+
+      {/* POST-SESSION CONFLICT RESOLUTION POP-UP MODAL */}
+      <ConflictModal
+        open={Boolean(activeConflictModal)}
+        personName={activeConflictModal?.personName || ''}
+        newClaim={activeConflictModal?.claim || ''}
+        newCategory={activeConflictModal?.category || 'other'}
+        conflicts={activeConflictModal?.conflicts || []}
+        busy={Boolean(resolvingConflictId)}
+        onReplaceOld={(existingId) =>
+          activeConflictModal &&
+          void handleResolvePostSessionConflict(activeConflictModal.memoryId, 'replace_existing', existingId)
+        }
+        onKeepBoth={() =>
+          activeConflictModal &&
+          void handleResolvePostSessionConflict(activeConflictModal.memoryId, 'keep_both')
+        }
+        onRejectOrCancel={() =>
+          activeConflictModal &&
+          void handleResolvePostSessionConflict(activeConflictModal.memoryId, 'reject_new')
+        }
+        onClose={() => setActiveConflictModal(null)}
+      />
     </div>
     </AuthGate>
   );
