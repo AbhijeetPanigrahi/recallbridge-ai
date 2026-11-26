@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Icon from '@/components/Icons';
 import InfoTooltip from '@/components/InfoTooltip';
@@ -176,9 +176,23 @@ export default function MemoriesPage() {
     }
   };
 
+  const autoCheckedIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Proactively check conflicts for proposed memories that already have an attributed person
+  useEffect(() => {
+    const proposedWithPerson = memories.filter(
+      (m) => m.status === 'proposed' && m.person_id && !autoCheckedIdsRef.current.has(m.id)
+    );
+    if (!proposedWithPerson.length) return;
+    for (const m of proposedWithPerson) {
+      autoCheckedIdsRef.current.add(m.id);
+      void runConflictCheck(m.id, m.person_id, m.claim, m.category);
+    }
+  }, [memories, runConflictCheck]);
 
   const approved = memories.filter((m) => m.status === 'approved');
   const proposed = memories.filter((m) => m.status === 'proposed');
@@ -283,10 +297,35 @@ export default function MemoriesPage() {
     if (!editingMemory || !editClaim.trim()) return;
     setSavingEdit(true);
     try {
+      const trimmedClaim = editClaim.trim();
+      const targetPid = editPersonId ? editPersonId : null;
+
+      if (editingMemory.status === 'proposed' && targetPid) {
+        const conflictInfo = await checkMemoryConflict({
+          person_id: targetPid,
+          claim: trimmedClaim,
+          category: editCategory,
+        }).catch(() => null);
+
+        if (conflictInfo?.has_conflicts) {
+          await updateMemory(editingMemory.id, {
+            claim: trimmedClaim,
+            category: editCategory,
+            person_id: targetPid,
+            status: 'proposed',
+          });
+          setConflictCheckResults((prev) => ({ ...prev, [editingMemory.id]: conflictInfo }));
+          setEditingMemory(null);
+          setError('Edits saved, but a potential conflict with an existing fact was detected. Please resolve it below before approving.');
+          await loadData();
+          return;
+        }
+      }
+
       await updateMemory(editingMemory.id, {
-        claim: editClaim.trim(),
+        claim: trimmedClaim,
         category: editCategory,
-        person_id: editPersonId ? editPersonId : null,
+        person_id: targetPid,
         status: 'approved',
       });
       setEditingMemory(null);

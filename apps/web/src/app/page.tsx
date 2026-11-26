@@ -85,7 +85,7 @@ export default function Home() {
     refresh();
   }, [refresh]);
 
-  const approved = memories.filter((m) => m.status === 'approved');
+  const approved = memories.filter((m) => m.status === 'approved' && !m.superseded_by_memory_id);
   const proposed = memories.filter((m) => m.status === 'proposed');
   const summarizedSessions = sessions.filter((s) => Boolean(s.summary));
   const personName = (id?: string | null) =>

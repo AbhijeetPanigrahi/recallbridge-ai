@@ -326,7 +326,7 @@ export default function PeoplePage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
         {filteredPeople.map((p, i) => {
           const personMemories = memories.filter(
-            (m) => m.person_id === p.id && m.status === 'approved'
+            (m) => m.person_id === p.id && m.status === 'approved' && !m.superseded_by_memory_id
           );
           const hasFace = Boolean(p.face_templates?.length);
           const isSelected = selectedIds.has(p.id);

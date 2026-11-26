@@ -738,7 +738,7 @@ async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInpu
         if not body.existing_memory_id:
             raise _error("MISSING_TARGET_MEMORY", "existing_memory_id is required to replace existing memory", 422)
         existing = await store.get_doc("memories", body.existing_memory_id)
-        if not existing or existing.get("deleted_at"):
+        if not existing or existing.get("deleted_at") or existing.get("workspace_id", "local-dev") != ws_id:
             raise _error("NOT_FOUND", "Existing memory to replace was not found", 404)
 
         # Mark existing memory as superseded (preserved for history, never overwritten or deleted!)
@@ -751,7 +751,7 @@ async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInpu
         if target_person_id:
             memory["person_id"] = target_person_id
             person = await store.get_doc("people", target_person_id)
-            if person:
+            if person and person.get("workspace_id", "local-dev") == ws_id:
                 p_name = person.get("display_name", "")
                 if memory.get("claim", "").startswith("Unknown ") and p_name:
                     memory["claim"] = memory["claim"].replace("Unknown ", f"{p_name} ", 1)
@@ -762,10 +762,16 @@ async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInpu
         memory["conflict_status"] = "resolved"
         memory["reviewed_at"] = now
         memory["updated_at"] = now
+        if settings.gemini_api_key and not memory.get("embedding"):
+            try:
+                memory["embedding"] = await generate_embedding(memory["claim"], settings)
+            except Exception as exc:
+                logger.warning("Could not compute embedding on conflict replace: %s", exc)
         await store.save_doc("memories", memory)
 
         await store.save_doc("audit_events", {
             "id": str(uuid4()),
+            "workspace_id": ws_id,
             "action": "conflict_resolved_replace",
             "entity_type": "memory",
             "entity_id": memory_id,
@@ -787,12 +793,12 @@ async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInpu
         target_person_id = body.person_id or memory.get("person_id")
         if not target_person_id and body.existing_memory_id:
             existing = await store.get_doc("memories", body.existing_memory_id)
-            if existing:
+            if existing and existing.get("workspace_id", "local-dev") == ws_id:
                 target_person_id = existing.get("person_id")
         if target_person_id:
             memory["person_id"] = target_person_id
             person = await store.get_doc("people", target_person_id)
-            if person:
+            if person and person.get("workspace_id", "local-dev") == ws_id:
                 p_name = person.get("display_name", "")
                 if memory.get("claim", "").startswith("Unknown ") and p_name:
                     memory["claim"] = memory["claim"].replace("Unknown ", f"{p_name} ", 1)
@@ -801,10 +807,16 @@ async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInpu
         memory["conflict_status"] = "resolved"
         memory["reviewed_at"] = now
         memory["updated_at"] = now
+        if settings.gemini_api_key and not memory.get("embedding"):
+            try:
+                memory["embedding"] = await generate_embedding(memory["claim"], settings)
+            except Exception as exc:
+                logger.warning("Could not compute embedding on conflict keep_both: %s", exc)
         await store.save_doc("memories", memory)
 
         await store.save_doc("audit_events", {
             "id": str(uuid4()),
+            "workspace_id": ws_id,
             "action": "conflict_resolved_keep_both",
             "entity_type": "memory",
             "entity_id": memory_id,
@@ -826,6 +838,7 @@ async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInpu
 
         await store.save_doc("audit_events", {
             "id": str(uuid4()),
+            "workspace_id": ws_id,
             "action": "conflict_resolved_reject",
             "entity_type": "memory",
             "entity_id": memory_id,
@@ -845,6 +858,7 @@ async def resolve_conflict_endpoint(memory_id: str, body: ConflictResolutionInpu
 
         await store.save_doc("audit_events", {
             "id": str(uuid4()),
+            "workspace_id": ws_id,
             "action": "conflict_review_deferred",
             "entity_type": "memory",
             "entity_id": memory_id,
