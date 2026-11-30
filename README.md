@@ -1,5 +1,7 @@
 # RecallBridge AI 🧠✨
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-recallbridge--ai.vercel.app-00dfa2.svg?logo=vercel&logoColor=white)](https://recallbridge-ai.vercel.app)
+[![YouTube Video](https://img.shields.io/badge/YouTube-Watch%20Walkthrough-FF0000.svg?logo=youtube&logoColor=white)](https://youtu.be/LYNqUcpnzRc)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%200.162-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Next.js](https://img.shields.io/badge/Frontend-Next.js%2016.4-black.svg?logo=next.js&logoColor=white)](https://nextjs.org)
 [![MongoDB Atlas](https://img.shields.io/badge/Database-MongoDB%20Atlas%20Vector%20Search-47A248.svg?logo=mongodb&logoColor=white)](https://www.mongodb.com/products/platform/atlas-vector-search)
@@ -10,6 +12,36 @@
 > **A Consent-First, Evidence-Backed Personal Memory Assistant with On-Device Face Recognition, Real-Time Gemini Live Audio Streaming, and MongoDB Atlas Vector Search.**
 
 Built as a flagship, production-grade application for cognitive memory support (e.g. individuals with mild cognitive impairment, Alzheimer's, or memory deficits) and loved ones/caregivers.
+
+🌐 **Live Web Application:** [https://recallbridge-ai.vercel.app](https://recallbridge-ai.vercel.app)  
+📺 **Full Video Walkthrough & Technical Deep Dive:** [https://youtu.be/LYNqUcpnzRc](https://youtu.be/LYNqUcpnzRc)  
+⚡ **Production Backend API:** [https://recallbridge-api.onrender.com](https://recallbridge-api.onrender.com)
+
+---
+
+## 📺 Project Walkthrough & Video Demo
+
+Watch the comprehensive project walkthrough explaining the real-world healthcare motivation, wearable smart-glasses vision, complete feature demonstration, and privacy architecture:
+
+[![RecallBridge AI YouTube Walkthrough](https://img.shields.io/badge/YouTube-Watch%20Full%20Project%20Demo%20%26%20Technical%20Explanation-red?style=for-the-badge&logo=youtube)](https://youtu.be/LYNqUcpnzRc)
+
+👉 **Direct Link:** [https://youtu.be/LYNqUcpnzRc](https://youtu.be/LYNqUcpnzRc)
+
+---
+
+## 📸 Product Screenshots & Visual Tour
+
+### 1. 🏠 Personal Memory Space & System Telemetry
+The executive dashboard gives the user instant visibility into enrolled contacts, verified memories, review queue items, and real-time backend telemetry (Gemini Live Voice status, client-side face recognition sandbox, and Atlas HNSW vector index).
+![Personal Memory Space Dashboard](docs/screenshots/home-dashboard.jpg)
+
+### 2. 👁️ Multimodal Live Assistant (Client-Side Face Recognition & Gemini Live Voice)
+Simulating a smart-glasses companion: face detection runs 100% locally in the browser with WebAssembly and WebGL (`@vladmandic/face-api`). When recognized, the assistant retrieves verified memory context in real time while streaming consent-gated audio to Google Gemini Live.
+![Multimodal Live Assistant](docs/screenshots/live-assistant.jpg)
+
+### 3. 👥 People Directory & Biometric Management
+A privacy-first directory of trusted contacts with relationship details, language preferences, and one-click camera face enrollment that extracts an anonymous 128-dimensional descriptor without ever storing raw photos.
+![People Directory](docs/screenshots/people-directory.png)
 
 ---
 
