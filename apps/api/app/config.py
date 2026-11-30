@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     demo_mode: bool = False
     log_level: str = "INFO"
     google_client_id: str = "993021030053-o81g8l26qak4fu4sqkbdemvmtqr357tq.apps.googleusercontent.com"
-    jwt_secret: str = "recallbridge-super-secret-jwt-key-2026-production"
+    jwt_secret: str = "dev-local-jwt-secret-do-not-use-in-production"
     jwt_algorithm: str = "HS256"
     jwt_expiration_hours: int = 72
     mongodb_uri: str = ""
